@@ -2,6 +2,41 @@
 
 실행 방법은 관련 가이드에 두고, 여기에는 요구사항, 선택 이유와 비용을 기록한다. 구현과 검증 완료는 구분한다.
 
+## 2026-11-29 — 방문·차트 계층과 수납 거래 모델
+
+### 요구사항
+
+원천 모델은 수납을 예약에 직접 연결했다(`payments.booking_id`). 실제 CRM에서는 예약 없이 온 방문(워크인)과 접수 없이 입력하는 수납이 있고, 한 방문에서 수납·상담·진료 기록이 따로 생긴다. 예약→방문 전환율, 워크인 비율, 방문→수납 전환율을 Gold에서 계산하려면 예약과 방문을 구분해야 한다. 분할 결제(카드+현금, 카드 두 장)와 결제수단별 집계도 필요했다.
+
+### 검토한 대안
+
+| 주제 | 대안 | 이점 | 비용 |
+| --- | --- | --- | --- |
+| 방문 | bookings에 워크인까지 저장 | 테이블이 가장 적다 | 예약·방문 의미가 섞여 노쇼율·전환율마다 워크인을 걸러야 한다 |
+| 방문 | sessions 부모 + 예약·접수 자식(JTI) | 병의원 CRM에서 흔한 구조, 캘린더 조회가 하나 | 한 건이 두 테이블에 나뉘어 CDC·Silver에서 매번 조인한다 |
+| 방문 | bookings 유지 + visits 분리 | 예약은 체크인에서 끝나고 방문 지표가 테이블 경계와 맞는다 | 테이블 하나 증가 |
+| 결제수단 | 거래에 수단별 금액 컬럼(wide) | 이벤트가 평평하고 `SUM(card_krw)`로 바로 집계 | 수단 추가마다 스키마 변경, 카드 두 장 표현 불가 |
+| 결제수단 | 거래 아래 items 리스트 | 수단별 속성(카드사·승인번호)까지 보관 | 이벤트에 중첩 리스트, Silver에서 `explode` 필요 |
+| 결제수단 | 거래 1건 = 수단 1개(long) | 수단 추가는 값만, `GROUP BY method`로 집계 | 한 번에 낸 거래 묶음을 따로 기록해야 한다 |
+
+### 현재 선택과 이유
+
+`bookings → visits → charts → payments → payment_transactions`로 둔다.
+
+- **visits:** 체크인하면 생긴다. `booking_id`는 NULL을 허용하고 UNIQUE로 예약 1건당 방문 최대 1건을 보장한다. `visit_type`(booked / walk_in / no_reception)은 `booking_id` 유무와 CHECK로 묶어 둘이 어긋나지 않게 한다. 접수없음은 수납·진료를 먼저 입력할 때 만드는 방문이며 방문 지표에서는 빼고 매출에는 넣는다.
+- **charts:** 방문 안의 업무 기록이다. 수납·상담·진료가 같은 부모를 쓰도록 JTI(Joined Table Inheritance)로 두고, 지금은 수납만 자식 테이블로 만든다. `payments.id = charts.id`이므로 차트를 먼저 INSERT하고 같은 트랜잭션에서 수납을 INSERT한다.
+- **업무 시각:** 엔터티마다 의미가 드러나는 시각을 둔다(`bookings.start_at`, `visits.checked_in_at`, `payment_transactions.occurred_at`). `created_at`은 저장 시각이라 집계 기준으로 쓰지 않는다.
+- **거래:** long 포맷을 택하고 1회 수납·환불 묶음을 `payment_group_id`(UUID, 단일 수단도 발급)로 남긴다. 같은 시각 추정으로는 묶음을 복원할 수 없고, 원천에서 남기지 않은 정보는 다운스트림에서 만들 수 없기 때문이다.
+- **이벤트:** 테이블 행이 아니라 업무 사실을 발행한다. `visit_created`, `payment_canceled`를 추가하고 부분 수납도 포함하도록 `payment_completed`를 `payment_received`로 바꾼다. 수납 이벤트에는 조상 ID(visit_id, booking_id, customer_id)와 이번 거래, 결과 상태를 함께 싣고(Event-Carried State Transfer), 이벤트 1건은 거래 1건이다. 파티션 키는 그대로 shop_id라 한 매장의 체크인→방문→수납 순서가 유지된다.
+- **수납 취소:** 돈이 들어온 수납은 환불로 0원을 만든 뒤에만 `canceled`가 된다.
+
+### 남은 결정과 검증
+
+- 마이그레이션 0003은 임시 MySQL 8.4.7에서 P0 데이터로 upgrade → downgrade → upgrade와 CHECK·UNIQUE 거부를 확인했다. 운영 로컬 환경 적용, P0·Spark·dbt 갱신은 아직 하지 않았다.
+- 현재 Silver는 `booking_id`를 모든 이벤트의 공통 필수 ID로 검증한다. 워크인·접수없음 이벤트에는 booking_id가 없으므로 aggregate 기준 필수 ID로 바꿔야 한다.
+- Bronze에 남은 `payment_completed` 이벤트를 Silver에서 `payment_received`와 같이 다룰지, 환경을 초기화할지 정해야 한다.
+- 상담·진료 자식 테이블과 방문 취소 이벤트는 범위 밖이다.
+
 ## 2026-11-05 — dbt DQ 저장 단위와 도메인 실행
 
 ### 요구사항

@@ -1,5 +1,14 @@
 # Change log
 
+## 미출시 — 방문·차트 원천 모델 마이그레이션 추가
+
+- Alembic `20261129_0003`을 추가했다. `visits`(예약 방문·워크인·접수없음)와 `charts`(수납의 부모)를 만들고, `payments.booking_id`를 지워 `payments.id`가 `charts.id`를 가리키게 한다. `payment_transactions`에 `method`와 `payment_group_id`를 추가하고, 수납 상태에 `canceled`를 허용한다.
+- 기존 행은 그대로 변환한다. 체크인했거나 결제가 있는 예약마다 booked 방문을 만들고(체크인 시각은 outbox `checked_in` 이벤트, 없으면 `start_at`), 결제마다 같은 id의 차트를 만든다. 기존 거래는 `card`와 거래별 묶음 ID로 채운다.
+- 임시 MySQL 8.4.7에서 P0 데이터로 upgrade → downgrade → upgrade를 실행해 방문 7건·차트 7건 생성과 원래 구조 복원을 확인했다. 로컬 환경에는 아직 적용하지 않았다.
+- ORM에 `Visit`, `Chart`를 추가하고 `Payment`를 `Chart`의 JTI 자식으로 바꿨다. 0003을 적용한 DB와 metadata 비교 차이는 0건이었다.
+- P0 생성기는 체크인 트랜잭션에서 `checked_in`과 `visit_created`를 함께 기록하고, 수납 이벤트를 `payment_received`로 바꾸며 조상 ID·결제수단·묶음 ID를 싣는다. 워크인 분할 결제, 접수없음 수납, 수납 취소 시나리오를 추가해 P0 계약이 예약 10·방문 10·결제 10·거래 16·이벤트 57건으로 바뀌었고 `verify_p0.sh` 기대값도 맞췄다. 임시 DB에서 생성과 금액 일관성 검사를 확인했다.
+- Spark Silver는 아직 `payment_completed`와 예약 기준 필수 ID를 전제로 하므로, 새 P0를 로컬 파이프라인에 흘리기 전에 Silver 변경이 필요하다.
+
 ## 미출시 — 매장 영업일 원천 컬럼 추가
 
 - MySQL `shops`에 `opened_on`(영업 시작일)과 `closed_on`(마지막 영업일)을 `DATE`로 추가했다. 기존 행의 미확인 날짜는 `NULL`로 유지하며, 두 날짜가 모두 있으면 폐업일이 오픈일보다 앞설 수 없다.
