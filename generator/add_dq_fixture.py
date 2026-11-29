@@ -100,13 +100,14 @@ def main() -> None:
 
             if args.domain in ("all", "payment") and PAYMENT_EVENT_ID not in existing:
                 cursor.execute("""
-                    SELECT p.id, p.booking_id, b.shop_id,
+                    SELECT p.id, v.booking_id, v.shop_id,
                            p.request_amount_krw, p.payout_amount_krw,
                            p.refund_amount_krw, p.paid_amount_krw,
                            p.unpaid_amount_krw, p.payment_status,
-                           p.needs_repayment
+                           p.needs_repayment, v.id, v.visit_type, v.customer_id
                     FROM payments p
-                    JOIN bookings b ON b.id = p.booking_id
+                    JOIN charts c ON c.id = p.id
+                    JOIN visits v ON v.id = c.visit_id
                     WHERE p.payment_status = 'paid'
                     ORDER BY p.id
                     LIMIT 1
@@ -128,17 +129,23 @@ def main() -> None:
                     unpaid_amount_krw,
                     payment_status,
                     needs_repayment,
+                    visit_id,
+                    visit_type,
+                    customer_id,
                 ) = payment
                 payment_event_time = datetime.now(KST)
                 payment_payload = {
                     **base_event_payload(
                         event_id=PAYMENT_EVENT_ID,
-                        event_type="payment_completed",
+                        event_type="payment_received",
                         event_time=payment_event_time,
-                        booking_id=int(booking_id),
+                        booking_id=None if booking_id is None else int(booking_id),
                         shop_id=int(shop_id),
                     ),
                     "payment_id": int(payment_id),
+                    "visit_id": int(visit_id),
+                    "visit_type": str(visit_type),
+                    "customer_id": int(customer_id),
                     "payment_transaction_id": PAYMENT_TRANSACTION_ID,
                     "request_amount_krw": int(request_amount_krw),
                     # Deliberate contract violation: one movement exceeds the request.
@@ -153,11 +160,12 @@ def main() -> None:
                 insert_outbox_event(
                     cursor,
                     event_id=PAYMENT_EVENT_ID,
-                    event_type="payment_completed",
-                    booking_id=int(booking_id),
+                    event_type="payment_received",
                     shop_id=int(shop_id),
                     payload=payment_payload,
                     event_time=payment_event_time,
+                    aggregate_type="payment",
+                    aggregate_id=int(payment_id),
                 )
                 inserted.append(
                     (PAYMENT_EVENT_ID, "invalid_payment_transaction_fields")
