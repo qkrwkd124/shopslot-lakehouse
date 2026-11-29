@@ -36,6 +36,8 @@ database_counts="$(
     sh "
       SELECT
         (SELECT COUNT(*) FROM bookings),
+        (SELECT COUNT(*) FROM visits),
+        (SELECT COUNT(*) FROM charts),
         (SELECT COUNT(*) FROM payments),
         (SELECT COUNT(*) FROM payment_transactions),
         (SELECT COUNT(*) FROM outbox_events),
@@ -69,28 +71,33 @@ database_counts="$(
 )"
 
 IFS=$'\t' read -r \
-  booking_count payment_count transaction_count outbox_count inconsistent_payment_count \
+  booking_count visit_count chart_count payment_count transaction_count outbox_count \
+  inconsistent_payment_count \
   <<<"${database_counts}"
 
 assert_count bookings "${booking_count}" 10
-assert_count payments "${payment_count}" 7
-assert_count payment_transactions "${transaction_count}" 13
-assert_count outbox_events "${outbox_count}" 40
+assert_count visits "${visit_count}" 10
+assert_count charts "${chart_count}" 10
+assert_count payments "${payment_count}" 10
+assert_count payment_transactions "${transaction_count}" 16
+assert_count outbox_events "${outbox_count}" 57
 assert_count inconsistent_payments "${inconsistent_payment_count}" 0
 
 messages="$(
   docker compose exec -T redpanda \
-    rpk topic consume booking.events.v1 --num=40 --format '%v\n'
+    rpk topic consume booking.events.v1 --num=57 --format '%v\n'
 )"
 
-assert_count kafka_events "$(printf '%s\n' "${messages}" | wc -l | tr -d ' ')" 40
+assert_count kafka_events "$(printf '%s\n' "${messages}" | wc -l | tr -d ' ')" 57
 assert_count kafka_booking_created "$(count_event_type booking_created "${messages}")" 10
 assert_count kafka_booking_rescheduled "$(count_event_type booking_rescheduled "${messages}")" 1
 assert_count kafka_booking_cancelled "$(count_event_type booking_cancelled "${messages}")" 1
 assert_count kafka_checked_in "$(count_event_type checked_in "${messages}")" 7
 assert_count kafka_no_show_marked "$(count_event_type no_show_marked "${messages}")" 1
-assert_count kafka_payment_requested "$(count_event_type payment_requested "${messages}")" 7
-assert_count kafka_payment_completed "$(count_event_type payment_completed "${messages}")" 9
+assert_count kafka_visit_created "$(count_event_type visit_created "${messages}")" 10
+assert_count kafka_payment_requested "$(count_event_type payment_requested "${messages}")" 10
+assert_count kafka_payment_received "$(count_event_type payment_received "${messages}")" 12
 assert_count kafka_payment_refunded "$(count_event_type payment_refunded "${messages}")" 4
+assert_count kafka_payment_canceled "$(count_event_type payment_canceled "${messages}")" 1
 
-echo "P0 flow verified: MySQL -> outbox -> Debezium -> Kafka (40 events)."
+echo "P0 flow verified: MySQL -> outbox -> Debezium -> Kafka (57 events)."

@@ -1,4 +1,8 @@
-"""Generate a deterministic P0 booking, payment, and refund lifecycle."""
+"""Generate a deterministic P0 lifecycle: booking -> visit -> chart -> payment -> transactions.
+
+Covers booked visits (with reschedule, cancel, no-show, refunds and recollection) plus
+visit-only cases: a walk-in split payment, a no-reception payment and a canceled payment.
+"""
 
 from __future__ import annotations
 
@@ -7,6 +11,7 @@ import os
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -45,6 +50,25 @@ REPAYMENT_AMOUNTS = {
     6: 30_000,  # still unpaid 25,000
 }
 
+# Visit-only scenarios (no booking). Their visit, chart and payment ids start at 11
+# so they never collide with the booking-backed ids 1-10.
+WALK_IN_SPLIT_INDEX = 11  # walk-in, paid by card + cash in one collection
+NO_RECEPTION_INDEX = 12  # payment entered without a check-in
+WALK_IN_CANCELED_INDEX = 13  # walk-in whose payment request is canceled
+SPLIT_PAYMENT_PARTS = (("card", 30_000), ("cash", 25_000))
+
+
+@dataclass(frozen=True)
+class PaymentRef:
+    """Everything a payment event carries about where the payment belongs."""
+
+    payment_id: int
+    visit_id: int
+    visit_type: str
+    booking_id: int | None
+    shop_id: int
+    customer_id: int
+
 
 def deterministic_id(label: str) -> str:
     return str(uuid.uuid5(SEED_NAMESPACE, label))
@@ -66,17 +90,39 @@ def booking_id_for(index: int) -> int:
     return index
 
 
-def payment_id_for(index: int) -> int:
+def visit_id_for(index: int) -> int:
     return index
 
 
-def payment_transaction_id_for(index: int, occurrence: int = 1) -> int:
+def payment_id_for(index: int) -> int:
+    """A payment is a chart child, so its id is also its chart id."""
+    return index
+
+
+def payment_transaction_id_for(index: int, occurrence: int = 1, part: int = 1) -> int:
+    if index > BOOKING_COUNT:
+        return 100 + (index - BOOKING_COUNT - 1) * 10 + (occurrence - 1) * 2 + part
     return (occurrence - 1) * BOOKING_COUNT + index
+
+
+def payment_group_id_for(index: int, occurrence: int = 1) -> str:
+    return deterministic_id(f"p0-payment-group-{index}-{occurrence}")
 
 
 def event_id_for(event_type: str, index: int, occurrence: int = 1) -> str:
     suffix = "" if occurrence == 1 else f"-{occurrence}"
     return deterministic_id(f"p0-{event_type}-event-{index}{suffix}")
+
+
+def booked_payment_ref(index: int) -> PaymentRef:
+    return PaymentRef(
+        payment_id=payment_id_for(index),
+        visit_id=visit_id_for(index),
+        visit_type="booked",
+        booking_id=booking_id_for(index),
+        shop_id=shop_id_for(index),
+        customer_id=index,
+    )
 
 
 def created_at_for(base_time: datetime, index: int) -> datetime:
@@ -104,9 +150,10 @@ def base_event_payload(
     event_id: str,
     event_type: str,
     event_time: datetime,
-    booking_id: int,
+    booking_id: int | None,
     shop_id: int,
 ) -> dict[str, Any]:
+    """booking_id is None for walk-in and no-reception visits and their payments."""
     return {
         "event_id": event_id,
         "event_type": event_type,
@@ -135,21 +182,29 @@ def insert_outbox_event(
     *,
     event_id: str,
     event_type: str,
-    booking_id: int,
     shop_id: int,
     payload: dict[str, Any],
     event_time: datetime,
+    booking_id: int | None = None,
+    aggregate_type: str = "booking",
+    aggregate_id: int | None = None,
 ) -> None:
+    """Booking events keep the old call shape; visit/payment events name their aggregate."""
+    if aggregate_id is None:
+        aggregate_id = booking_id
+    if aggregate_id is None:
+        raise ValueError(f"{event_type} needs an aggregate id")
     cursor.execute(
         """
         INSERT INTO outbox_events
           (event_id, aggregate_type, aggregate_id, event_type, partition_key,
            payload, schema_version, event_time)
-        VALUES (%s, 'booking', %s, %s, %s, %s, 1, %s)
+        VALUES (%s, %s, %s, %s, %s, %s, 1, %s)
         """,
         (
             event_id,
-            booking_id,
+            aggregate_type,
+            aggregate_id,
             event_type,
             shop_id,
             json.dumps(payload),
@@ -308,6 +363,7 @@ def reschedule_booking(connection: pymysql.connections.Connection, base_time: da
     print(f"committed event_type=booking_rescheduled booking_id={booking_id}")
 
 
+
 def transition_booking_status(
     connection: pymysql.connections.Connection,
     *,
@@ -317,6 +373,7 @@ def transition_booking_status(
     event_time: datetime,
     expected_statuses: tuple[str, ...],
 ) -> None:
+    """Cancel or mark no-show. Check-in has its own function because it also opens a visit."""
     booking_id = booking_id_for(index)
     shop_id = shop_id_for(index)
     event_id = event_id_for(event_type, index)
@@ -365,6 +422,105 @@ def transition_booking_status(
     print(f"committed event_type={event_type} booking_id={booking_id}")
 
 
+def insert_visit(
+    cursor: pymysql.cursors.Cursor,
+    *,
+    index: int,
+    visit_type: str,
+    booking_id: int | None,
+    shop_id: int,
+    customer_id: int,
+    checked_in_at: datetime,
+) -> int:
+    """Insert one visit and its visit_created event inside the caller's transaction."""
+    visit_id = visit_id_for(index)
+    cursor.execute(
+        """
+        INSERT INTO visits
+          (id, booking_id, shop_id, customer_id, visit_type, checked_in_at)
+        VALUES (%s, %s, %s, %s, %s, %s)
+        """,
+        (visit_id, booking_id, shop_id, customer_id, visit_type, mysql_datetime(checked_in_at)),
+    )
+    event_id = event_id_for("visit_created", index)
+    payload = {
+        **base_event_payload(
+            event_id=event_id,
+            event_type="visit_created",
+            event_time=checked_in_at,
+            booking_id=booking_id,
+            shop_id=shop_id,
+        ),
+        "visit_id": visit_id,
+        "visit_type": visit_type,
+        "customer_id": customer_id,
+        "checked_in_at": checked_in_at.isoformat(),
+    }
+    insert_outbox_event(
+        cursor,
+        event_id=event_id,
+        event_type="visit_created",
+        shop_id=shop_id,
+        payload=payload,
+        event_time=checked_in_at,
+        aggregate_type="visit",
+        aggregate_id=visit_id,
+    )
+    return visit_id
+
+
+def check_in_booking(
+    connection: pymysql.connections.Connection, *, index: int, event_time: datetime
+) -> None:
+    """The booking ends at checked_in and its visit starts, in one transaction."""
+    booking_id = booking_id_for(index)
+    shop_id = shop_id_for(index)
+    event_id = event_id_for("checked_in", index)
+
+    with transaction(connection) as cursor:
+        cursor.execute(
+            """
+            UPDATE bookings
+            SET status = 'checked_in'
+            WHERE id = %s AND status IN ('scheduled', 'rescheduled')
+            """,
+            (booking_id,),
+        )
+        require_one_updated(cursor, operation="checked_in")
+        # checked_in goes to the outbox before visit_created so consumers see them in order.
+        visit_id = visit_id_for(index)
+        payload = {
+            **base_event_payload(
+                event_id=event_id,
+                event_type="checked_in",
+                event_time=event_time,
+                booking_id=booking_id,
+                shop_id=shop_id,
+            ),
+            "status": "checked_in",
+            "visit_id": visit_id,
+        }
+        insert_outbox_event(
+            cursor,
+            event_id=event_id,
+            event_type="checked_in",
+            booking_id=booking_id,
+            shop_id=shop_id,
+            payload=payload,
+            event_time=event_time,
+        )
+        insert_visit(
+            cursor,
+            index=index,
+            visit_type="booked",
+            booking_id=booking_id,
+            shop_id=shop_id,
+            customer_id=index,
+            checked_in_at=event_time,
+        )
+    print(f"committed event_type=checked_in+visit_created booking_id={booking_id}")
+
+
 def apply_booking_lifecycle(
     connection: pymysql.connections.Connection,
     base_time: datetime,
@@ -392,17 +548,84 @@ def apply_booking_lifecycle(
     )
 
     for index in CHECKED_IN_INDICES:
-        effective_start_at = start_at_for(base_time, index)
-        if index == RESCHEDULED_INDEX:
-            effective_start_at += timedelta(days=1)
-        transition_booking_status(
+        check_in_booking(
             connection,
             index=index,
-            event_type="checked_in",
-            target_status="checked_in",
-            event_time=effective_start_at - timedelta(minutes=5),
-            expected_statuses=("scheduled", "rescheduled"),
+            event_time=effective_start_at(base_time, index) - timedelta(minutes=5),
         )
+
+
+def effective_start_at(base_time: datetime, index: int) -> datetime:
+    start_at = start_at_for(base_time, index)
+    if index == RESCHEDULED_INDEX:
+        start_at += timedelta(days=1)
+    return start_at
+
+
+def payment_payload_head(
+    ref: PaymentRef, *, event_id: str, event_type: str, event_time: datetime
+) -> dict[str, Any]:
+    """Identity and ancestor ids every payment event carries (event-carried state)."""
+    return {
+        **base_event_payload(
+            event_id=event_id,
+            event_type=event_type,
+            event_time=event_time,
+            booking_id=ref.booking_id,
+            shop_id=ref.shop_id,
+        ),
+        "payment_id": ref.payment_id,
+        "visit_id": ref.visit_id,
+        "visit_type": ref.visit_type,
+        "customer_id": ref.customer_id,
+    }
+
+
+def insert_payment_request(
+    cursor: pymysql.cursors.Cursor,
+    ref: PaymentRef,
+    *,
+    index: int,
+    request_amount: int,
+    event_time: datetime,
+) -> None:
+    """Chart first, then the payment with the same id, then payment_requested."""
+    cursor.execute(
+        "INSERT INTO charts (id, visit_id, type) VALUES (%s, %s, 'payment')",
+        (ref.payment_id, ref.visit_id),
+    )
+    cursor.execute(
+        """
+        INSERT INTO payments
+          (id, request_amount_krw, payout_amount_krw, refund_amount_krw,
+           paid_amount_krw, unpaid_amount_krw, needs_repayment, payment_status)
+        VALUES (%s, %s, 0, 0, 0, %s, 0, 'unpaid')
+        """,
+        (ref.payment_id, request_amount, request_amount),
+    )
+    event_id = event_id_for("payment_requested", index)
+    payload = {
+        **payment_payload_head(
+            ref, event_id=event_id, event_type="payment_requested", event_time=event_time
+        ),
+        "request_amount_krw": request_amount,
+        "payout_amount_krw": 0,
+        "refund_amount_krw": 0,
+        "paid_amount_krw": 0,
+        "unpaid_amount_krw": request_amount,
+        "payment_status": "unpaid",
+        "needs_repayment": False,
+    }
+    insert_outbox_event(
+        cursor,
+        event_id=event_id,
+        event_type="payment_requested",
+        shop_id=ref.shop_id,
+        payload=payload,
+        event_time=event_time,
+        aggregate_type="payment",
+        aggregate_id=ref.payment_id,
+    )
 
 
 def create_payment_requests(
@@ -410,58 +633,16 @@ def create_payment_requests(
 ) -> None:
     """Create the payment aggregate before any money movement."""
     for index in PAYMENT_INDICES:
-        booking_id = booking_id_for(index)
-        shop_id = shop_id_for(index)
-        payment_id = payment_id_for(index)
-        effective_start_at = start_at_for(base_time, index)
-        if index == RESCHEDULED_INDEX:
-            effective_start_at += timedelta(days=1)
-        event_time = effective_start_at + timedelta(minutes=45)
-        event_id = event_id_for("payment_requested", index)
-        payload = {
-            **base_event_payload(
-                event_id=event_id,
-                event_type="payment_requested",
-                event_time=event_time,
-                booking_id=booking_id,
-                shop_id=shop_id,
-            ),
-            "payment_id": payment_id,
-            "request_amount_krw": BOOKED_PRICE_KRW,
-            "payout_amount_krw": 0,
-            "refund_amount_krw": 0,
-            "paid_amount_krw": 0,
-            "unpaid_amount_krw": BOOKED_PRICE_KRW,
-            "payment_status": "unpaid",
-            "needs_repayment": False,
-        }
-
+        ref = booked_payment_ref(index)
         with transaction(connection) as cursor:
-            cursor.execute(
-                """
-                INSERT INTO payments
-                  (id, booking_id, request_amount_krw, payout_amount_krw,
-                   refund_amount_krw, paid_amount_krw, unpaid_amount_krw,
-                   needs_repayment, payment_status)
-                VALUES (%s, %s, %s, 0, 0, 0, %s, 0, 'unpaid')
-                """,
-                (
-                    payment_id,
-                    booking_id,
-                    BOOKED_PRICE_KRW,
-                    BOOKED_PRICE_KRW,
-                ),
-            )
-            insert_outbox_event(
+            insert_payment_request(
                 cursor,
-                event_id=event_id,
-                event_type="payment_requested",
-                booking_id=booking_id,
-                shop_id=shop_id,
-                payload=payload,
-                event_time=event_time,
+                ref,
+                index=index,
+                request_amount=BOOKED_PRICE_KRW,
+                event_time=effective_start_at(base_time, index) + timedelta(minutes=45),
             )
-        print(f"committed event_type=payment_requested payment_id={payment_id}")
+        print(f"committed event_type=payment_requested payment_id={ref.payment_id}")
 
 
 def payment_state_for(
@@ -490,6 +671,161 @@ def payment_state_for(
     return "partially_refunded", 0
 
 
+def insert_payment_movement(
+    cursor: pymysql.cursors.Cursor,
+    ref: PaymentRef,
+    *,
+    index: int,
+    transaction_type: str,
+    method: str,
+    amount_krw: int,
+    occurrence: int,
+    part: int,
+    payment_group_id: str,
+    event_time: datetime,
+    needs_repayment: bool = False,
+) -> None:
+    """Append one transaction (one method) and update the payment summary.
+
+    Runs inside the caller's transaction so a split payment's parts commit together.
+    """
+    if transaction_type not in {"payment", "refund"}:
+        raise ValueError(f"unsupported transaction_type={transaction_type}")
+    if amount_krw <= 0:
+        raise ValueError("amount_krw must be positive")
+
+    transaction_id = payment_transaction_id_for(index, occurrence, part)
+    event_type = "payment_received" if transaction_type == "payment" else "payment_refunded"
+    event_label = event_type if part == 1 else f"{event_type}-part{part}"
+    event_id = event_id_for(event_label, index, occurrence)
+
+    cursor.execute(
+        """
+        SELECT request_amount_krw, payout_amount_krw, refund_amount_krw,
+               paid_amount_krw, needs_repayment
+        FROM payments
+        WHERE id = %s
+        FOR UPDATE
+        """,
+        (ref.payment_id,),
+    )
+    current = cursor.fetchone()
+    if current is None:
+        raise RuntimeError(f"payment_id={ref.payment_id} does not exist")
+    request_amount, payout_amount, refund_amount, paid_amount = map(int, current[:4])
+    current_needs_repayment = bool(current[4])
+
+    if transaction_type == "payment":
+        new_payout_amount = payout_amount + amount_krw
+        new_refund_amount = refund_amount
+        new_paid_amount = paid_amount + amount_krw
+        if new_paid_amount > request_amount:
+            raise RuntimeError(
+                f"payment_id={ref.payment_id} cannot collect more than its request: "
+                f"paid={paid_amount}, amount={amount_krw}, request={request_amount}"
+            )
+        new_needs_repayment = current_needs_repayment and (new_paid_amount < request_amount)
+    else:
+        if amount_krw > paid_amount:
+            raise RuntimeError(
+                f"payment_id={ref.payment_id} cannot refund more than its current "
+                f"paid amount: amount={amount_krw}, paid={paid_amount}"
+            )
+        new_payout_amount = payout_amount
+        new_paid_amount = paid_amount - amount_krw
+        new_refund_amount = refund_amount + amount_krw
+        new_needs_repayment = current_needs_repayment or needs_repayment
+
+    payment_status, unpaid_amount = payment_state_for(
+        request_amount=request_amount,
+        paid_amount=new_paid_amount,
+        refund_amount=new_refund_amount,
+        needs_repayment=new_needs_repayment,
+    )
+    if new_payout_amount != new_paid_amount + new_refund_amount:
+        raise RuntimeError("net paid amount does not match payment movements")
+
+    time_column = "paid_at" if transaction_type == "payment" else "refunded_at"
+    cursor.execute(
+        f"""
+        UPDATE payments
+        SET payout_amount_krw = %s,
+            refund_amount_krw = %s,
+            paid_amount_krw = %s,
+            unpaid_amount_krw = %s,
+            needs_repayment = %s,
+            payment_status = %s,
+            {time_column} = %s
+        WHERE id = %s
+        """,
+        (
+            new_payout_amount,
+            new_refund_amount,
+            new_paid_amount,
+            unpaid_amount,
+            new_needs_repayment,
+            payment_status,
+            mysql_datetime(event_time),
+            ref.payment_id,
+        ),
+    )
+    require_one_updated(cursor, operation=event_type)
+
+    cursor.execute(
+        """
+        INSERT INTO payment_transactions
+          (id, payment_id, transaction_type, method, payment_group_id,
+           amount_krw, occurred_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
+        """,
+        (
+            transaction_id,
+            ref.payment_id,
+            transaction_type,
+            method,
+            payment_group_id,
+            amount_krw,
+            mysql_datetime(event_time),
+        ),
+    )
+
+    payload = {
+        **payment_payload_head(ref, event_id=event_id, event_type=event_type, event_time=event_time),
+        # This transaction: one event = one transaction = one method.
+        "payment_transaction_id": transaction_id,
+        "payment_group_id": payment_group_id,
+        "transaction_type": transaction_type,
+        "method": method,
+        "amount_krw": amount_krw,
+        "occurred_at": event_time.isoformat(),
+        # Resulting payment summary.
+        "request_amount_krw": request_amount,
+        "payout_amount_krw": new_payout_amount,
+        "refund_amount_krw": new_refund_amount,
+        "paid_amount_krw": new_paid_amount,
+        "unpaid_amount_krw": unpaid_amount,
+        "payment_status": payment_status,
+        "needs_repayment": new_needs_repayment,
+    }
+    if transaction_type == "refund":
+        payload["refund_type"] = "full" if new_paid_amount == 0 else "partial"
+    insert_outbox_event(
+        cursor,
+        event_id=event_id,
+        event_type=event_type,
+        shop_id=ref.shop_id,
+        payload=payload,
+        event_time=event_time,
+        aggregate_type="payment",
+        aggregate_id=ref.payment_id,
+    )
+    print(
+        f"committed event_type={event_type} payment_id={ref.payment_id} method={method} "
+        f"payout={new_payout_amount} refund={new_refund_amount} "
+        f"paid={new_paid_amount} unpaid={unpaid_amount} status={payment_status}"
+    )
+
+
 def apply_payment_movement(
     connection: pymysql.connections.Connection,
     *,
@@ -498,186 +834,37 @@ def apply_payment_movement(
     amount_krw: int,
     occurrence: int,
     event_time: datetime,
+    method: str = "card",
     needs_repayment: bool = False,
 ) -> None:
-    """Append one movement and update the materialized payment summary atomically."""
-    if transaction_type not in {"payment", "refund"}:
-        raise ValueError(f"unsupported transaction_type={transaction_type}")
-    if amount_krw <= 0:
-        raise ValueError("amount_krw must be positive")
-
-    booking_id = booking_id_for(index)
-    shop_id = shop_id_for(index)
-    payment_id = payment_id_for(index)
-    transaction_id = payment_transaction_id_for(index, occurrence)
-    event_type = "payment_completed" if transaction_type == "payment" else "payment_refunded"
-    event_id = event_id_for(event_type, index, occurrence)
-
+    """One single-method movement for a booked visit's payment, in its own transaction."""
     with transaction(connection) as cursor:
-        cursor.execute(
-            """
-            SELECT request_amount_krw, payout_amount_krw, refund_amount_krw,
-                   paid_amount_krw, needs_repayment
-            FROM payments
-            WHERE id = %s
-            FOR UPDATE
-            """,
-            (payment_id,),
-        )
-        current = cursor.fetchone()
-        if current is None:
-            raise RuntimeError(f"payment_id={payment_id} does not exist")
-        request_amount, payout_amount, refund_amount, paid_amount = map(int, current[:4])
-        current_needs_repayment = bool(current[4])
-
-        if transaction_type == "payment":
-            new_payout_amount = payout_amount + amount_krw
-            new_refund_amount = refund_amount
-            new_paid_amount = paid_amount + amount_krw
-            if new_paid_amount > request_amount:
-                raise RuntimeError(
-                    f"payment_id={payment_id} cannot collect more than its request: "
-                    f"paid={paid_amount}, amount={amount_krw}, request={request_amount}"
-                )
-            new_needs_repayment = current_needs_repayment and (
-                new_paid_amount < request_amount
-            )
-        else:
-            if amount_krw > paid_amount:
-                raise RuntimeError(
-                    f"payment_id={payment_id} cannot refund more than its current "
-                    f"paid amount: amount={amount_krw}, paid={paid_amount}"
-                )
-            new_payout_amount = payout_amount
-            new_paid_amount = paid_amount - amount_krw
-            new_refund_amount = refund_amount + amount_krw
-            new_needs_repayment = current_needs_repayment or needs_repayment
-
-        payment_status, unpaid_amount = payment_state_for(
-            request_amount=request_amount,
-            paid_amount=new_paid_amount,
-            refund_amount=new_refund_amount,
-            needs_repayment=new_needs_repayment,
-        )
-        if new_payout_amount != new_paid_amount + new_refund_amount:
-            raise RuntimeError("net paid amount does not match payment movements")
-
-        if transaction_type == "payment":
-            cursor.execute(
-                """
-                UPDATE payments
-                SET payout_amount_krw = %s,
-                    refund_amount_krw = %s,
-                    paid_amount_krw = %s,
-                    unpaid_amount_krw = %s,
-                    needs_repayment = %s,
-                    payment_status = %s,
-                    paid_at = %s
-                WHERE id = %s
-                """,
-                (
-                    new_payout_amount,
-                    new_refund_amount,
-                    new_paid_amount,
-                    unpaid_amount,
-                    new_needs_repayment,
-                    payment_status,
-                    mysql_datetime(event_time),
-                    payment_id,
-                ),
-            )
-        else:
-            cursor.execute(
-                """
-                UPDATE payments
-                SET payout_amount_krw = %s,
-                    refund_amount_krw = %s,
-                    paid_amount_krw = %s,
-                    unpaid_amount_krw = %s,
-                    needs_repayment = %s,
-                    payment_status = %s,
-                    refunded_at = %s
-                WHERE id = %s
-                """,
-                (
-                    new_payout_amount,
-                    new_refund_amount,
-                    new_paid_amount,
-                    unpaid_amount,
-                    new_needs_repayment,
-                    payment_status,
-                    mysql_datetime(event_time),
-                    payment_id,
-                ),
-            )
-        require_one_updated(cursor, operation=event_type)
-
-        cursor.execute(
-            """
-            INSERT INTO payment_transactions
-              (id, payment_id, transaction_type, amount_krw, occurred_at)
-            VALUES (%s, %s, %s, %s, %s)
-            """,
-            (
-                transaction_id,
-                payment_id,
-                transaction_type,
-                amount_krw,
-                mysql_datetime(event_time),
-            ),
-        )
-
-        payload = {
-            **base_event_payload(
-                event_id=event_id,
-                event_type=event_type,
-                event_time=event_time,
-                booking_id=booking_id,
-                shop_id=shop_id,
-            ),
-            "payment_id": payment_id,
-            "payment_transaction_id": transaction_id,
-            "request_amount_krw": request_amount,
-            "amount_krw": amount_krw,
-            "payout_amount_krw": new_payout_amount,
-            "refund_amount_krw": new_refund_amount,
-            "paid_amount_krw": new_paid_amount,
-            "unpaid_amount_krw": unpaid_amount,
-            "payment_status": payment_status,
-            "needs_repayment": new_needs_repayment,
-        }
-        if transaction_type == "refund":
-            payload["refund_type"] = "full" if new_paid_amount == 0 else "partial"
-        insert_outbox_event(
+        insert_payment_movement(
             cursor,
-            event_id=event_id,
-            event_type=event_type,
-            booking_id=booking_id,
-            shop_id=shop_id,
-            payload=payload,
+            booked_payment_ref(index),
+            index=index,
+            transaction_type=transaction_type,
+            method=method,
+            amount_krw=amount_krw,
+            occurrence=occurrence,
+            part=1,
+            payment_group_id=payment_group_id_for(index, occurrence),
             event_time=event_time,
+            needs_repayment=needs_repayment,
         )
-    print(
-        f"committed event_type={event_type} payment_id={payment_id} "
-        f"payout={new_payout_amount} refund={new_refund_amount} "
-        f"paid={new_paid_amount} unpaid={unpaid_amount} status={payment_status}"
-    )
 
 
 def apply_initial_payments(
     connection: pymysql.connections.Connection, base_time: datetime
 ) -> None:
     for index, amount_krw in INITIAL_PAYMENT_AMOUNTS.items():
-        effective_start_at = start_at_for(base_time, index)
-        if index == RESCHEDULED_INDEX:
-            effective_start_at += timedelta(days=1)
         apply_payment_movement(
             connection,
             index=index,
             transaction_type="payment",
             amount_krw=amount_krw,
             occurrence=1,
-            event_time=effective_start_at + timedelta(minutes=60),
+            event_time=effective_start_at(base_time, index) + timedelta(minutes=60),
         )
 
 
@@ -706,7 +893,149 @@ def apply_recollection_scenarios(
             amount_krw=amount_krw,
             occurrence=3,
             event_time=first_refund_time + timedelta(hours=1),
+            method="cash",
         )
+
+
+def visit_only_ref(index: int, visit_type: str) -> PaymentRef:
+    shop_id = shop_id_for(index)
+    return PaymentRef(
+        payment_id=payment_id_for(index),
+        visit_id=visit_id_for(index),
+        visit_type=visit_type,
+        booking_id=None,
+        shop_id=shop_id,
+        customer_id=index - BOOKING_COUNT,
+    )
+
+
+def apply_visit_only_scenarios(
+    connection: pymysql.connections.Connection, base_time: datetime
+) -> None:
+    """Walk-in split payment, no-reception payment and a canceled payment request."""
+    day = (base_time + timedelta(days=2)).replace(hour=14, minute=0)
+
+    # Walk-in: arrives, is billed, pays card + cash as one collection.
+    ref = visit_only_ref(WALK_IN_SPLIT_INDEX, "walk_in")
+    with transaction(connection) as cursor:
+        insert_visit(
+            cursor,
+            index=WALK_IN_SPLIT_INDEX,
+            visit_type="walk_in",
+            booking_id=None,
+            shop_id=ref.shop_id,
+            customer_id=ref.customer_id,
+            checked_in_at=day,
+        )
+    with transaction(connection) as cursor:
+        insert_payment_request(
+            cursor, ref, index=WALK_IN_SPLIT_INDEX,
+            request_amount=BOOKED_PRICE_KRW, event_time=day + timedelta(minutes=50),
+        )
+    with transaction(connection) as cursor:
+        group_id = payment_group_id_for(WALK_IN_SPLIT_INDEX)
+        for part, (method, amount_krw) in enumerate(SPLIT_PAYMENT_PARTS, start=1):
+            insert_payment_movement(
+                cursor, ref, index=WALK_IN_SPLIT_INDEX, transaction_type="payment",
+                method=method, amount_krw=amount_krw, occurrence=1, part=part,
+                payment_group_id=group_id, event_time=day + timedelta(minutes=60),
+            )
+
+    # No reception: the payment is entered directly, so the visit is created with it.
+    ref = visit_only_ref(NO_RECEPTION_INDEX, "no_reception")
+    entered_at = day + timedelta(hours=1)
+    with transaction(connection) as cursor:
+        insert_visit(
+            cursor,
+            index=NO_RECEPTION_INDEX,
+            visit_type="no_reception",
+            booking_id=None,
+            shop_id=ref.shop_id,
+            customer_id=ref.customer_id,
+            checked_in_at=entered_at,
+        )
+        insert_payment_request(
+            cursor, ref, index=NO_RECEPTION_INDEX,
+            request_amount=BOOKED_PRICE_KRW, event_time=entered_at,
+        )
+        insert_payment_movement(
+            cursor, ref, index=NO_RECEPTION_INDEX, transaction_type="payment",
+            method="easy_pay", amount_krw=BOOKED_PRICE_KRW, occurrence=1, part=1,
+            payment_group_id=payment_group_id_for(NO_RECEPTION_INDEX), event_time=entered_at,
+        )
+
+    # Walk-in billed but nothing collected; the request is canceled.
+    ref = visit_only_ref(WALK_IN_CANCELED_INDEX, "walk_in")
+    arrived_at = day + timedelta(hours=2)
+    with transaction(connection) as cursor:
+        insert_visit(
+            cursor,
+            index=WALK_IN_CANCELED_INDEX,
+            visit_type="walk_in",
+            booking_id=None,
+            shop_id=ref.shop_id,
+            customer_id=ref.customer_id,
+            checked_in_at=arrived_at,
+        )
+    with transaction(connection) as cursor:
+        insert_payment_request(
+            cursor, ref, index=WALK_IN_CANCELED_INDEX,
+            request_amount=BOOKED_PRICE_KRW, event_time=arrived_at + timedelta(minutes=30),
+        )
+    cancel_payment(connection, ref, index=WALK_IN_CANCELED_INDEX,
+                   event_time=arrived_at + timedelta(minutes=40))
+
+
+def cancel_payment(
+    connection: pymysql.connections.Connection,
+    ref: PaymentRef,
+    *,
+    index: int,
+    event_time: datetime,
+) -> None:
+    """Cancel a payment that holds no money (refund to zero first when it does)."""
+    event_id = event_id_for("payment_canceled", index)
+    with transaction(connection) as cursor:
+        cursor.execute(
+            """
+            UPDATE payments
+            SET payment_status = 'canceled', unpaid_amount_krw = 0, needs_repayment = 0
+            WHERE id = %s AND paid_amount_krw = 0 AND payment_status <> 'canceled'
+            """,
+            (ref.payment_id,),
+        )
+        require_one_updated(cursor, operation="payment_canceled")
+        cursor.execute(
+            """
+            SELECT request_amount_krw, payout_amount_krw, refund_amount_krw
+            FROM payments WHERE id = %s
+            """,
+            (ref.payment_id,),
+        )
+        request_amount, payout_amount, refund_amount = map(int, cursor.fetchone())
+        payload = {
+            **payment_payload_head(
+                ref, event_id=event_id, event_type="payment_canceled", event_time=event_time
+            ),
+            "request_amount_krw": request_amount,
+            "payout_amount_krw": payout_amount,
+            "refund_amount_krw": refund_amount,
+            "paid_amount_krw": 0,
+            "unpaid_amount_krw": 0,
+            "payment_status": "canceled",
+            "needs_repayment": False,
+        }
+        insert_outbox_event(
+            cursor,
+            event_id=event_id,
+            event_type="payment_canceled",
+            shop_id=ref.shop_id,
+            payload=payload,
+            event_time=event_time,
+            aggregate_type="payment",
+            aggregate_id=ref.payment_id,
+        )
+    print(f"committed event_type=payment_canceled payment_id={ref.payment_id}")
 
 
 def main() -> None:
@@ -729,12 +1058,13 @@ def main() -> None:
         apply_initial_payments(connection, base_time)
         refund_payments(connection, base_time)
         apply_recollection_scenarios(connection, base_time)
+        apply_visit_only_scenarios(connection, base_time)
     finally:
         connection.close()
 
     print(
         "P0 dataset generated: "
-        "10 bookings, 7 payments, 13 payment transactions, 40 outbox events"
+        "10 bookings, 10 visits, 10 payments, 16 payment transactions, 57 outbox events"
     )
 
 
