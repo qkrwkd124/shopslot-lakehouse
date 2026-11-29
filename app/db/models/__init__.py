@@ -2,6 +2,7 @@
 
 from app.db.models.operational import (
     Booking,
+    Chart,
     Customer,
     OutboxEvent,
     Payment,
@@ -9,10 +10,12 @@ from app.db.models.operational import (
     Service,
     Shop,
     Staff,
+    Visit,
 )
 
 __all__ = [
     "Booking",
+    "Chart",
     "Customer",
     "OutboxEvent",
     "Payment",
@@ -20,4 +23,5 @@ __all__ = [
     "Service",
     "Shop",
     "Staff",
+    "Visit",
 ]

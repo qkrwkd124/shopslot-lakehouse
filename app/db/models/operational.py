@@ -39,6 +39,7 @@ class Shop(BaseModel):
     services: Mapped[list[Service]] = relationship(back_populates="shop")
     staffs: Mapped[list[Staff]] = relationship(back_populates="shop")
     bookings: Mapped[list[Booking]] = relationship(back_populates="shop")
+    visits: Mapped[list[Visit]] = relationship(back_populates="shop")
 
 
 class Customer(BaseModel):
@@ -47,6 +48,7 @@ class Customer(BaseModel):
     segment: Mapped[str] = mapped_column(String(32))
 
     bookings: Mapped[list[Booking]] = relationship(back_populates="customer")
+    visits: Mapped[list[Visit]] = relationship(back_populates="customer")
 
 
 class Service(BaseModel):
@@ -108,10 +110,56 @@ class Booking(BaseModel):
     customer: Mapped[Customer] = relationship(back_populates="bookings")
     service: Mapped[Service] = relationship(back_populates="bookings")
     staff: Mapped[Staff] = relationship(back_populates="bookings")
-    payment: Mapped[Payment | None] = relationship(back_populates="booking", uselist=False)
+    visit: Mapped[Visit | None] = relationship(back_populates="booking", uselist=False)
 
 
-class Payment(BaseModel):
+class Visit(BaseModel):
+    """A real visit. Booked visits come from a booking; walk-in and no-reception do not."""
+
+    __tablename__ = "visits"
+    __table_args__ = (
+        CheckConstraint(
+            "visit_type IN ('booked', 'walk_in', 'no_reception')", name="type"
+        ),
+        CheckConstraint(
+            "(visit_type = 'booked') = (booking_id IS NOT NULL)",
+            name="booking_matches_type",
+        ),
+        UniqueConstraint("booking_id", name="uq_visits_booking"),
+        Index("idx_visits_shop_checked_in", "shop_id", "checked_in_at"),
+        Index("idx_visits_customer_checked_in", "customer_id", "checked_in_at"),
+    )
+
+    booking_id: Mapped[int | None] = mapped_column(
+        ForeignKey("bookings.id", name="fk_visits_booking")
+    )
+    shop_id: Mapped[int] = mapped_column(ForeignKey("shops.id", name="fk_visits_shop"))
+    customer_id: Mapped[int] = mapped_column(
+        ForeignKey("customers.id", name="fk_visits_customer")
+    )
+    visit_type: Mapped[str] = mapped_column(String(32))
+    checked_in_at: Mapped[datetime] = mapped_column(DATETIME(fsp=6))
+
+    booking: Mapped[Booking | None] = relationship(back_populates="visit")
+    shop: Mapped[Shop] = relationship(back_populates="visits")
+    customer: Mapped[Customer] = relationship(back_populates="visits")
+    charts: Mapped[list[Chart]] = relationship(back_populates="visit")
+
+
+class Chart(BaseModel):
+    """Parent of every record made during a visit (joined table inheritance)."""
+
+    __tablename__ = "charts"
+    __table_args__ = (CheckConstraint("type IN ('payment')", name="type"),)
+    __mapper_args__ = {"polymorphic_on": "type"}
+
+    visit_id: Mapped[int] = mapped_column(ForeignKey("visits.id", name="fk_charts_visit"))
+    type: Mapped[str] = mapped_column(String(32))
+
+    visit: Mapped[Visit] = relationship(back_populates="charts")
+
+
+class Payment(Chart):
     __tablename__ = "payments"
     __table_args__ = (
         CheckConstraint("request_amount_krw > 0", name="payments_request_positive"),
@@ -137,18 +185,21 @@ class Payment(BaseModel):
             "AND unpaid_amount_krw = 0 AND needs_repayment = 0) OR "
             "(payment_status = 'refunded' AND paid_amount_krw = 0 "
             "AND refund_amount_krw > 0 AND unpaid_amount_krw = 0 "
-            "AND needs_repayment = 0)",
+            "AND needs_repayment = 0) OR "
+            "(payment_status = 'canceled' AND paid_amount_krw = 0 "
+            "AND unpaid_amount_krw = 0 AND needs_repayment = 0)",
             name="payments_status_matches_amounts",
         ),
         CheckConstraint(
             "needs_repayment = 0 OR payment_status = 'unpaid'",
             name="payments_repayment_requires_unpaid",
         ),
-        UniqueConstraint("booking_id", name="uq_payments_booking"),
     )
+    __mapper_args__ = {"polymorphic_identity": "payment"}
 
-    booking_id: Mapped[int] = mapped_column(
-        ForeignKey("bookings.id", name="fk_payments_booking")
+    # Same id as its chart: the chart row is inserted first, in the same transaction.
+    id: Mapped[int] = mapped_column(
+        ForeignKey("charts.id", name="fk_payments_chart"), primary_key=True
     )
     request_amount_krw: Mapped[int] = mapped_column(INTEGER(unsigned=True))
     payout_amount_krw: Mapped[int] = mapped_column(INTEGER(unsigned=True), server_default=text("0"))
@@ -159,8 +210,16 @@ class Payment(BaseModel):
     payment_status: Mapped[str] = mapped_column(String(32))
     paid_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=6))
     refunded_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=6))
+    # The payments table keeps its own audit columns; the chart's are created_at/updated_at.
+    payment_created_at: Mapped[datetime] = mapped_column(
+        "created_at", DATETIME(fsp=6), server_default=text("CURRENT_TIMESTAMP(6)")
+    )
+    payment_updated_at: Mapped[datetime] = mapped_column(
+        "updated_at",
+        DATETIME(fsp=6),
+        server_default=text("CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)"),
+    )
 
-    booking: Mapped[Booking] = relationship(back_populates="payment")
     transactions: Mapped[list[PaymentTransaction]] = relationship(back_populates="payment")
 
 
@@ -168,7 +227,11 @@ class PaymentTransaction(BaseModel):
     __tablename__ = "payment_transactions"
     __table_args__ = (
         CheckConstraint("amount_krw > 0", name="payment_transactions_amount_positive"),
+        CheckConstraint(
+            "method IN ('card', 'cash', 'bank_transfer', 'easy_pay')", name="method"
+        ),
         Index("idx_payment_transactions_payment_occurred", "payment_id", "occurred_at"),
+        Index("idx_payment_transactions_group", "payment_group_id"),
     )
 
     payment_id: Mapped[int] = mapped_column(
@@ -177,6 +240,9 @@ class PaymentTransaction(BaseModel):
     transaction_type: Mapped[str] = mapped_column(String(32))
     amount_krw: Mapped[int] = mapped_column(INTEGER(unsigned=True))
     occurred_at: Mapped[datetime] = mapped_column(DATETIME(fsp=6))
+    # One transaction = one payment method; a split payment shares one group id.
+    method: Mapped[str] = mapped_column(String(32))
+    payment_group_id: Mapped[str] = mapped_column(CHAR(36))
     payment: Mapped[Payment] = relationship(back_populates="transactions")
 
 
