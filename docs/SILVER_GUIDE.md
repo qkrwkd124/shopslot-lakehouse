@@ -48,7 +48,7 @@ make iceberg-sql
 
 예약의 customer/service/staff/status와 결제의 payment/transaction/amount/refund 필드는 펼치지 않는다. 따라서 향후 `refund_type` 같은 결제 필드가 바뀌어도 `events_clean` 스키마와 예약 모델은 영향을 받지 않는다. 공통 계약을 통과하지 못한 원문은 Bronze에 남고 오류 상세는 `event_dq`에 기록한다.
 
-현재 이벤트 계약은 단일 `booking.events.v1` 토픽을 전제로 `booking_id`와 `shop_id`를 공통 필수 ID로 사용한다. 향후 예약·결제 토픽을 나누면 토픽별 staging 경계와 generic aggregate 식별자를 다시 설계한다.
+이벤트는 단일 `shopslot.events.v1` 토픽으로 들어온다. 예약·방문·수납 이벤트를 한 토픽에 두고 키를 `shop_id`로 해 한 매장 안의 체크인→방문→수납 순서를 유지한다. 현재 Silver는 `booking_id`와 `shop_id`를 공통 필수 ID로 검증하지만, 워크인·접수없음 이벤트에는 `booking_id`가 없으므로 aggregate 기준 필수 ID로 바꾸는 작업이 진행 중이다.
 
 ## booking_events_clean 한 행의 의미와 컬럼
 

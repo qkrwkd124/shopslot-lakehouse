@@ -63,7 +63,7 @@ Standalone에서는 `local[2]` 대신 `spark://master:7077`에 제출한다. Spa
 ## 4. CREATE TABLE 쿼리
 
 ```sql
-CREATE TABLE IF NOT EXISTS lakehouse.bronze.booking_events (
+CREATE TABLE IF NOT EXISTS lakehouse.bronze.shopslot_events (
     payload STRING, kafka_value BINARY, kafka_key BINARY,
     kafka_topic STRING, kafka_partition INT, kafka_offset BIGINT,
     kafka_timestamp TIMESTAMP, kafka_timestamp_type INT,
@@ -80,7 +80,7 @@ TBLPROPERTIES ('format-version'='2', 'write.format.default'='parquet');
 
 - `lakehouse`: 설정에 정의한 catalog 이름.
 - `bronze`: namespace. RDB의 schema/database 구분과 유사한 역할.
-- `booking_events`: 테이블 이름.
+- `shopslot_events`: 테이블 이름. 예약·방문·수납 이벤트를 모두 담는다.
 - `USING iceberg`: 테이블 이름이 아니라 **이 테이블을 관리할 provider/포맷 지정**. 일반 Parquet 파일 테이블이 아닌 Iceberg 테이블로 만든다.
 - `IF NOT EXISTS`: 이미 존재하면 생성하지 않는다. 코드의 컬럼 정의를 바꿔도 기존 테이블을 자동 migration하지 않는다.
 
@@ -106,7 +106,7 @@ TBLPROPERTIES ('format-version'='2', 'write.format.default'='parquet');
 | 옵션 | 현재 값 | 의미 |
 | --- | --- | --- |
 | `kafka.bootstrap.servers` | `redpanda:9092` | 브로커 정보를 알아내기 위한 최초 접속 주소. 컨테이너 내부 주소 |
-| `subscribe` | `booking.events.v1` | 읽을 토픽 |
+| `subscribe` | `shopslot.events.v1` | 읽을 토픽 |
 | `startingOffsets` | `earliest` | checkpoint 없는 새 query는 현재 Kafka에 남은 가장 이른 위치부터 시작 |
 | `failOnDataLoss` | `true` | 필요한 offset 소실 등 유실 가능성을 발견하면 실패시킴. 유실 자체를 예방하거나 복구하는 옵션은 아님 |
 | `includeHeaders` | `true` | headers 컬럼도 읽음 |
@@ -131,7 +131,7 @@ TBLPROPERTIES ('format-version'='2', 'write.format.default'='parquet');
 
 fanout은 Kafka fan-out이나 worker 수 증가 옵션이 아니다. 날짜가 섞인 입력도 partition별 파일로 쓸 수 있지만 task가 끝날 때까지 여러 writer를 유지하므로 partition 값이 많으면 메모리·열린 파일 비용이 증가한다.
 
-checkpoint 경로는 `/opt/spark/checkpoints/booking-events-v1`이며 Docker의 `spark-checkpoints` 볼륨에 보존한다. query 이름만 같다고 재개하는 것은 아니다. 같은 event_id가 다른 Kafka offset에 재발행되면 별도 행으로 보존한다. checkpoint를 지우는 것은 안전한 재시작 방법이 아니다.
+checkpoint 경로는 `/opt/spark/checkpoints/shopslot-events-v1`이며 Docker의 `spark-checkpoints` 볼륨에 보존한다. query 이름만 같다고 재개하는 것은 아니다. 같은 event_id가 다른 Kafka offset에 재발행되면 별도 행으로 보존한다. checkpoint를 지우는 것은 안전한 재시작 방법이 아니다.
 
 [Iceberg Structured Streaming](https://iceberg.apache.org/docs/latest/spark-structured-streaming/).
 
@@ -162,7 +162,7 @@ spark.sql.catalog.lakehouse.io-impl org.apache.iceberg.aws.s3.S3FileIO
 spark.sql.catalog.lakehouse.s3.endpoint http://minio:9000
 ```
 
-`warehouse`는 bucket 이름이고 `iceberg`는 그 아래 경로다. 여기서는 AWS의 원격 S3가 아니라 MinIO endpoint로 요청한다. 초기 테이블 위치는 `s3://warehouse/iceberg/bronze/booking_events` 아래다.
+`warehouse`는 bucket 이름이고 `iceberg`는 그 아래 경로다. 여기서는 AWS의 원격 S3가 아니라 MinIO endpoint로 요청한다. 초기 테이블 위치는 `s3://warehouse/iceberg/bronze/shopslot_events` 아래다.
 
 실행 순서:
 
@@ -188,13 +188,13 @@ make iceberg-sql
 ```
 
 ```sql
-SELECT count(*) FROM lakehouse.bronze.booking_events;
+SELECT count(*) FROM lakehouse.bronze.shopslot_events;
 SELECT kafka_topic, kafka_partition, kafka_offset, payload
-FROM lakehouse.bronze.booking_events ORDER BY kafka_partition, kafka_offset;
+FROM lakehouse.bronze.shopslot_events ORDER BY kafka_partition, kafka_offset;
 SELECT committed_at, snapshot_id, operation
-FROM lakehouse.bronze.booking_events.snapshots;
+FROM lakehouse.bronze.shopslot_events.snapshots;
 SELECT file_path, record_count
-FROM lakehouse.bronze.booking_events.files;
+FROM lakehouse.bronze.shopslot_events.files;
 ```
 
 `.snapshots`, `.files`는 Iceberg가 제공하는 metadata table 조회다. 업무 테이블 이름 전체에 임의로 점을 붙인 것이 아니다. MinIO Console의 `warehouse` bucket에서도 파일을 확인할 수 있다. 계속 수신하려면 `make bronze-up`으로 시작한다.

@@ -43,7 +43,7 @@ flowchart LR
 | --- | --- |
 | MySQL + SQLAlchemy + Alembic | 예약·결제 운영 상태와 스키마 이력 관리 |
 | Transactional Outbox | 업무 변경과 비즈니스 이벤트를 같은 DB 트랜잭션으로 기록 |
-| Debezium + Redpanda | committed outbox 변경을 `booking.events.v1`으로 전달 |
+| Debezium + Redpanda | committed outbox 변경을 `shopslot.events.v1`으로 전달 |
 | Spark Structured Streaming | Kafka 원문과 metadata를 Iceberg Bronze에 micro-batch 적재 |
 | Apache Iceberg + MinIO | 객체 저장소 파일을 snapshot과 원자적 commit이 있는 테이블로 관리 |
 | PostgreSQL JDBC Catalog | Iceberg 테이블 이름과 현재 metadata 위치 관리 |
@@ -58,12 +58,12 @@ flowchart LR
 
 ### 2. Bronze는 원문을 보존
 
-`lakehouse.bronze.booking_events`는 JSON 원문, Kafka key/header, topic/partition/offset, Kafka timestamp와 적재 시각을 append-only로 저장합니다. 파싱 실패나 업무 중복도 Bronze에서 제거하지 않아 Silver 규칙이 바뀌었을 때 다시 처리할 수 있습니다.
+`lakehouse.bronze.shopslot_events`는 JSON 원문, Kafka key/header, topic/partition/offset, Kafka timestamp와 적재 시각을 append-only로 저장합니다. 파싱 실패나 업무 중복도 Bronze에서 제거하지 않아 Silver 규칙이 바뀌었을 때 다시 처리할 수 있습니다.
 
 ### 3. 공통 이벤트와 도메인 모델을 분리
 
 ```text
-bronze.booking_events
+bronze.shopslot_events
   -> silver.events_clean
       -> silver.booking_events_clean -> silver.bookings_current
       -> silver.payment_events_clean -> silver.payments_current
