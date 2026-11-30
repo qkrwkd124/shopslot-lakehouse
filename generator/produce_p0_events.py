@@ -189,11 +189,16 @@ def insert_outbox_event(
     aggregate_type: str = "booking",
     aggregate_id: int | None = None,
 ) -> None:
-    """Booking events keep the old call shape; visit/payment events name their aggregate."""
+    """Booking events keep the old call shape; visit/payment events name their aggregate.
+
+    The aggregate is also copied into the payload: Kafka consumers only receive the
+    payload, so this is how they learn whose event it is without knowing every domain id.
+    """
     if aggregate_id is None:
         aggregate_id = booking_id
     if aggregate_id is None:
         raise ValueError(f"{event_type} needs an aggregate id")
+    payload = {**payload, "aggregate_type": aggregate_type, "aggregate_id": aggregate_id}
     cursor.execute(
         """
         INSERT INTO outbox_events
