@@ -85,7 +85,7 @@ assert_count inconsistent_payments "${inconsistent_payment_count}" 0
 
 messages="$(
   docker compose exec -T redpanda \
-    rpk topic consume booking.events.v1 --num=57 --format '%v\n'
+    rpk topic consume shopslot.events.v1 --num=57 --format '%v\n'
 )"
 
 assert_count kafka_events "$(printf '%s\n' "${messages}" | wc -l | tr -d ' ')" 57

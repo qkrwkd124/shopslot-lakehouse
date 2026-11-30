@@ -5,7 +5,7 @@ from pyspark.sql import SparkSession, functions as F
 
 from event_dq import write_event_dq
 
-SOURCE = "lakehouse.bronze.booking_events"
+SOURCE = "lakehouse.bronze.shopslot_events"
 TARGET = "lakehouse.silver.events_clean"
 SQL_DIR = Path(__file__).resolve().parents[1] / "sql" / "silver"
 

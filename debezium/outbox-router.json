@@ -23,6 +23,6 @@
   "transforms.outbox.table.field.event.payload": "payload",
   "transforms.outbox.table.field.event.type": "event_type",
   "transforms.outbox.route.by.field": "aggregate_type",
-  "transforms.outbox.route.topic.replacement": "booking.events.v1",
+  "transforms.outbox.route.topic.replacement": "shopslot.events.v1",
   "transforms.outbox.table.expand.json.payload": "true"
 }

@@ -6,10 +6,10 @@ from pathlib import Path
 
 from pyspark.sql import SparkSession, functions as F
 
-TABLE = "lakehouse.bronze.booking_events"
-TOPIC = "booking.events.v1"
+TABLE = "lakehouse.bronze.shopslot_events"
+TOPIC = "shopslot.events.v1"
 BROKERS = "redpanda:9092"
-CHECKPOINT = Path("/opt/spark/checkpoints/booking-events-v1")
+CHECKPOINT = Path("/opt/spark/checkpoints/shopslot-events-v1")
 
 
 def bronze_rows(source):
@@ -66,7 +66,7 @@ def main():
                       .option("maxOffsetsPerTrigger", 10000)
                       .load())
             writer = (bronze_rows(source).writeStream.format("iceberg")
-                      .queryName("shopslot-bronze-booking-events")
+                      .queryName("shopslot-bronze-events")
                       .outputMode("append")
                       .option("checkpointLocation", str(CHECKPOINT))
                       .option("fanout-enabled", "true"))
