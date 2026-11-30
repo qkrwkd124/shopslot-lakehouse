@@ -27,7 +27,7 @@
 - **charts:** 방문 안의 업무 기록이다. 수납·상담·진료가 같은 부모를 쓰도록 JTI(Joined Table Inheritance)로 두고, 지금은 수납만 자식 테이블로 만든다. `payments.id = charts.id`이므로 차트를 먼저 INSERT하고 같은 트랜잭션에서 수납을 INSERT한다.
 - **업무 시각:** 엔터티마다 의미가 드러나는 시각을 둔다(`bookings.start_at`, `visits.checked_in_at`, `payment_transactions.occurred_at`). `created_at`은 저장 시각이라 집계 기준으로 쓰지 않는다.
 - **거래:** long 포맷을 택하고 1회 수납·환불 묶음을 `payment_group_id`(UUID, 단일 수단도 발급)로 남긴다. 같은 시각 추정으로는 묶음을 복원할 수 없고, 원천에서 남기지 않은 정보는 다운스트림에서 만들 수 없기 때문이다.
-- **이벤트:** 테이블 행이 아니라 업무 사실을 발행한다. `visit_created`, `payment_canceled`를 추가하고 부분 수납도 포함하도록 `payment_completed`를 `payment_received`로 바꾼다. 수납 이벤트에는 조상 ID(visit_id, booking_id, customer_id)와 이번 거래, 결과 상태를 함께 싣고(Event-Carried State Transfer), 이벤트 1건은 거래 1건이다. 파티션 키는 그대로 shop_id라 한 매장의 체크인→방문→수납 순서가 유지된다.
+- **이벤트:** 테이블 행이 아니라 업무 사실을 발행한다. `visit_created`, `payment_canceled`를 추가하고 부분 수납도 포함하도록 `payment_completed`를 `payment_received`로 바꾼다. 수납 이벤트에는 조상 ID(visit_id, booking_id, customer_id)와 이번 거래, 결과 상태를 함께 싣고(Event-Carried State Transfer), 이벤트 1건은 거래 1건이다. 파티션 키는 그대로 shop_id라 한 매장의 체크인→방문→수납 순서가 유지된다. 모든 payload에 `aggregate_type`과 `aggregate_id`를 outbox 컬럼과 같은 값으로 싣는다. Kafka 소비자는 payload만 받으므로, Silver 공통 단계는 도메인별 ID를 몰라도 이벤트의 주인을 확인할 수 있고 aggregate가 늘어도 공통 검증이 바뀌지 않는다. aggregate와 도메인 ID의 일치는 각 도메인 parse가 확인한다.
 - **수납 취소:** 돈이 들어온 수납은 환불로 0원을 만든 뒤에만 `canceled`가 된다.
 
 ### 남은 결정과 검증

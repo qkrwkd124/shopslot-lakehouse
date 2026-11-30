@@ -7,6 +7,7 @@
 - 임시 MySQL 8.4.7에서 P0 데이터로 upgrade → downgrade → upgrade를 실행해 방문 7건·차트 7건 생성과 원래 구조 복원을 확인했다. 로컬 환경에는 아직 적용하지 않았다.
 - ORM에 `Visit`, `Chart`를 추가하고 `Payment`를 `Chart`의 JTI 자식으로 바꿨다. 0003을 적용한 DB와 metadata 비교 차이는 0건이었다.
 - P0 생성기는 체크인 트랜잭션에서 `checked_in`과 `visit_created`를 함께 기록하고, 수납 이벤트를 `payment_received`로 바꾸며 조상 ID·결제수단·묶음 ID를 싣는다. 워크인 분할 결제, 접수없음 수납, 수납 취소 시나리오를 추가해 P0 계약이 예약 10·방문 10·결제 10·거래 16·이벤트 57건으로 바뀌었고 `verify_p0.sh` 기대값도 맞췄다. 임시 DB에서 생성과 금액 일관성 검사를 확인했다.
+- 모든 outbox payload에 `aggregate_type`·`aggregate_id`를 추가했다(outbox 컬럼과 같은 값). Silver 공통 필수 ID를 도메인 ID 대신 aggregate 기준으로 검증하기 위한 변경이며 이벤트 수는 그대로다.
 - Spark Silver는 아직 `payment_completed`와 예약 기준 필수 ID를 전제로 하므로, 새 P0를 로컬 파이프라인에 흘리기 전에 Silver 변경이 필요하다.
 
 ## 미출시 — 매장 영업일 원천 컬럼 추가
