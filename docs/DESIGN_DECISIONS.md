@@ -36,6 +36,7 @@
 - 현재 Silver는 `booking_id`를 모든 이벤트의 공통 필수 ID로 검증한다. 워크인·접수없음 이벤트에는 booking_id가 없으므로 aggregate 기준 필수 ID로 바꿔야 한다.
 - Bronze에 남은 `payment_completed` 이벤트를 Silver에서 `payment_received`와 같이 다룰지, 환경을 초기화할지 정해야 한다.
 - 상담·진료 자식 테이블과 방문 취소 이벤트는 범위 밖이다.
+- (2026-12-01) Silver 공통 단계는 주인(aggregate) 존재만, 도메인 parse는 주인 일치와 도메인 규칙을 맡는다. 방문 Silver는 이벤트가 `visit_created` 하나라 이벤트 테이블이 곧 방문 1건 1행이므로 current 테이블을 두지 않고, event_id 중복 제거로 막을 수 없는 visit_id 중복은 잡을 중단한다. 방문 취소 이벤트가 생기면 `visits_current`를 추가한다.
 
 ## 2026-11-05 — dbt DQ 저장 단위와 도메인 실행
 

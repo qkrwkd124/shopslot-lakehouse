@@ -28,6 +28,7 @@ make iceberg-sql
 5. `spark/sql/silver/booking_events_clean.sql`: 도메인 계약을 통과한 예약 이벤트 컬럼 선택.
 6. `spark/jobs/silver_bookings_events.py`: `events_clean` snapshot을 고정하고 예약 clean을 저장.
 7. `spark/sql/silver/bookings_current.sql`: 예약 이벤트에 흩어진 속성과 최신 상태를 예약별 한 행으로 재구성.
+8. `spark/sql/silver/parse_visit_events.sql`, `visit_events_clean.sql`, `spark/jobs/silver_visit_events.py`: `visit_created`를 타입화·검증해 `visit_events_clean`에 저장(`make silver-visit-events`). 방문 이벤트가 하나뿐이라 한 행이 방문 한 건이며 별도 current 테이블은 두지 않는다. 원천 CHECK와 같은 규칙(booked만 booking_id 보유)을 검증하고, visit_id가 두 행 이상이면 쓰기 전에 실패시킨다.
 8. `spark/jobs/silver_bookings_current.py`: 입력 snapshot 고정, 중복 검사와 Iceberg 저장을 담당하는 실행기.
 9. `spark/sql/silver/parse_payment_events.sql`: 결제 이벤트 3종 필터링, payload 타입화와 결제 요약 계약 검증.
 10. `spark/sql/silver/payment_events_clean.sql`: 유효한 결제 요청·수납·환불 이벤트 컬럼 선택.
@@ -103,7 +104,7 @@ make iceberg-sql
 
 ## 검증 규칙과 한계
 
-`events_clean`은 schema v1, 비어 있지 않은 event_id/event_type, 양수 booking_id/shop_id, 변환 가능한 event_time/ingest_time을 공통 검증한다. 예약 clean은 예약 이벤트 5종만 선택하고 선택 필드가 제공됐는데 숫자·시각 타입 변환에 실패하면 제외한다. 생성은 customer/service/staff/start_at/price와 `scheduled`, 일정 변경은 old/new start와 `rescheduled`, 취소는 cancelled_at과 `cancelled`, 체크인·노쇼는 각각 대응 상태를 요구한다.
+`events_clean`은 schema v1, 비어 있지 않은 event_id/event_type/aggregate_type, 양수 aggregate_id/shop_id, 변환 가능한 event_time/ingest_time을 공통 검증한다. 공통 단계는 "이벤트의 주인(aggregate)이 있는가"만 보고 도메인 ID(booking_id 등)는 다루지 않는다. 각 도메인 parse는 payload에서 자기 ID를 꺼내 `aggregate_type`과 `aggregate_id`가 자기 도메인과 일치하는지(`aggregate_mismatch`) 먼저 확인한다. 예약 clean은 예약 이벤트 5종만 선택하고 선택 필드가 제공됐는데 숫자·시각 타입 변환에 실패하면 제외한다. 생성은 customer/service/staff/start_at/price와 `scheduled`, 일정 변경은 old/new start와 `rescheduled`, 취소는 cancelled_at과 `cancelled`, 체크인·노쇼는 각각 대응 상태를 요구한다.
 
 공통 경계에서 같은 event_id는 가장 이른 bronze_ingested_at을 우선하고, 동률이면 Kafka topic/partition/offset으로 대표 행을 결정한다. partition 사이 offset을 업무 전역 순서로 해석하지 않는다. 같은 event_id의 유효한 원문 문자열이 다르면 임의 선택 대신 쓰기 전에 실패시킨다. 예약 clean은 이 결과를 신뢰하므로 중복 제거를 반복하지 않는다.
 

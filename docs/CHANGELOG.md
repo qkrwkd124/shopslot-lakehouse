@@ -1,5 +1,12 @@
 # Change log
 
+## 미출시 — Silver를 aggregate 기준 공통 검증과 방문 도메인으로 확장
+
+- `events_clean` 공통 검증을 booking_id 대신 `aggregate_type`·`aggregate_id` 기준으로 바꾸고 공통 envelope에서 booking_id를 뺐다. 워크인·접수없음 이벤트가 공통 단계에서 버려지지 않는다.
+- 예약 parse는 payload에서 booking_id를 직접 꺼내고 aggregate 일치(`aggregate_mismatch`)를 먼저 검증한다. 새 P0로 예약 이벤트 20건이 모두 통과했다.
+- `visit_events_clean`을 추가했다(`make silver-visit-events`). 새 P0로 방문 10건(booked 7, walk_in 2, no_reception 1)이 통과했다. visit_id 유일성 검사는 이후 추가했으며 재실행 확인 전이다.
+- 결제 Silver는 아직 `payment_completed`와 events_clean.booking_id를 전제로 하므로 후속 변경이 필요하다.
+
 ## 미출시 — 방문·차트 원천 모델 마이그레이션 추가
 
 - Alembic `20261129_0003`을 추가했다. `visits`(예약 방문·워크인·접수없음)와 `charts`(수납의 부모)를 만들고, `payments.booking_id`를 지워 `payments.id`가 `charts.id`를 가리키게 한다. `payment_transactions`에 `method`와 `payment_group_id`를 추가하고, 수납 상태에 `canceled`를 허용한다.
