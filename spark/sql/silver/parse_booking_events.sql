@@ -2,7 +2,8 @@
 WITH booking_input AS (
     SELECT *
     FROM silver_events_input
-    WHERE event_type IN (
+    WHERE 1=1
+    AND event_type IN (
         'booking_created',
         'booking_rescheduled',
         'booking_cancelled',
@@ -13,7 +14,7 @@ WITH booking_input AS (
     SELECT *, from_json(payload, 'STRUCT<
         customer_id: STRING, service_id: STRING, staff_id: STRING,
         start_at: STRING, old_start_at: STRING, cancelled_at: STRING,
-        booked_price_krw: STRING, status: STRING
+        booked_price_krw: STRING, status: STRING, booking_id: STRING
     >') AS booking
     FROM booking_input
 ), typed AS (
@@ -23,8 +24,8 @@ WITH booking_input AS (
         schema_version,
         event_time,
         ingest_time,
-        booking_id,
         shop_id,
+        try_cast(booking.booking_id AS BIGINT) AS booking_id,
         try_cast(booking.customer_id AS BIGINT) AS customer_id,
         try_cast(booking.service_id AS BIGINT) AS service_id,
         try_cast(booking.staff_id AS BIGINT) AS staff_id,
@@ -33,6 +34,8 @@ WITH booking_input AS (
         try_cast(booking.cancelled_at AS TIMESTAMP) AS cancelled_at,
         try_cast(booking.booked_price_krw AS BIGINT) AS booked_price_krw,
         booking.status AS status,
+        aggregate_id AS aggregate_id,
+        aggregate_type AS aggregate_type,
         payload,
         kafka_key,
         kafka_topic,
@@ -53,6 +56,7 @@ WITH booking_input AS (
 )
 SELECT *, CASE
     WHEN invalid_booking_type THEN 'invalid_booking_type'
+    WHEN aggregate_type <> 'booking' OR booking_id IS NULL OR aggregate_id <> booking_id THEN 'aggregate_mismatch'
     WHEN event_type = 'booking_created' AND (
         customer_id IS NULL OR customer_id <= 0
         OR service_id IS NULL OR service_id <= 0
