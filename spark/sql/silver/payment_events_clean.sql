@@ -1,5 +1,6 @@
 -- 한 행은 검증을 통과한 결제 도메인 이벤트 하나(event_id)다.
--- 거래가 없는 payment_requested에서는 거래 관련 컬럼이 NULL이다.
+-- 돈이 움직이지 않은 payment_requested·payment_canceled에서는 거래 관련 컬럼이 NULL이다.
+-- 검증용 플래그(has_*_transaction)와 validation_error는 내보내지 않는다.
 SELECT
     event_id,
     event_type,
@@ -8,11 +9,17 @@ SELECT
     ingest_time,
     payment_id,
     payment_transaction_id,
+    visit_id,
     booking_id,
     shop_id,
+    customer_id,
+    visit_type,
     request_amount_krw,
     transaction_type,
     amount_krw,
+    method,
+    payment_group_id,
+    occurred_at,
     payout_amount_krw,
     refund_amount_krw,
     paid_amount_krw,
