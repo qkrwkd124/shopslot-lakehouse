@@ -998,14 +998,18 @@ def cancel_payment(
     index: int,
     event_time: datetime,
 ) -> None:
-    """Cancel a payment that holds no money (refund to zero first when it does)."""
+    """Cancel a payment that is still only a request: no money has ever moved.
+
+    A payment that received money is settled by refunds, not canceled.
+    """
     event_id = event_id_for("payment_canceled", index)
     with transaction(connection) as cursor:
         cursor.execute(
             """
             UPDATE payments
             SET payment_status = 'canceled', unpaid_amount_krw = 0, needs_repayment = 0
-            WHERE id = %s AND paid_amount_krw = 0 AND payment_status <> 'canceled'
+            WHERE id = %s AND payment_status = 'unpaid'
+              AND payout_amount_krw = 0 AND refund_amount_krw = 0
             """,
             (ref.payment_id,),
         )

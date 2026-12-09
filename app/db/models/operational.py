@@ -186,7 +186,8 @@ class Payment(Chart):
             "(payment_status = 'refunded' AND paid_amount_krw = 0 "
             "AND refund_amount_krw > 0 AND unpaid_amount_krw = 0 "
             "AND needs_repayment = 0) OR "
-            "(payment_status = 'canceled' AND paid_amount_krw = 0 "
+            "(payment_status = 'canceled' AND payout_amount_krw = 0 "
+            "AND refund_amount_krw = 0 AND paid_amount_krw = 0 "
             "AND unpaid_amount_krw = 0 AND needs_repayment = 0)",
             name="payments_status_matches_amounts",
         ),
