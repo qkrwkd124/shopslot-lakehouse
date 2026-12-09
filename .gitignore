@@ -5,6 +5,7 @@ data/
 warehouse/
 checkpoints/
 __pycache__/
+*.egg-info/
 *.py[cod]
 dbt_shopslot/target/
 dbt_shopslot/logs/

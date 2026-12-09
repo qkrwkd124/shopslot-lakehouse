@@ -17,3 +17,8 @@ dependencies = [
 
 [tool.setuptools.packages.find]
 include = ["app*"]
+
+[dependency-groups]
+dev = [
+    "pyspark==3.5.6",
+]
