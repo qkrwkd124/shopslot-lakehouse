@@ -1,4 +1,4 @@
-"""add shop operating dates
+"""매장 영업 시작일·마지막 영업일 추가
 
 Revision ID: 20261119_0002
 Revises: 20260908_0001

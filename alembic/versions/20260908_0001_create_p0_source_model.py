@@ -1,4 +1,4 @@
-"""create P0 operational source model
+"""P0 운영 원천 모델 생성
 
 Revision ID: 20260908_0001
 Revises:
