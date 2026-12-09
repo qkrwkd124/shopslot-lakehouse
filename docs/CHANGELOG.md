@@ -1,5 +1,11 @@
 # Change log
 
+## 미출시 — 수납 취소를 거래 없는 청구로 제한
+
+- 마이그레이션 0004: `payment_status = 'canceled'`는 `payout_amount_krw = 0`, `refund_amount_krw = 0`일 때만 허용한다. 돈이 오간 수납은 환불 상태로 남는다.
+- P0 생성기 `cancel_payment`와 ORM CHECK를 같은 규칙으로 맞췄다.
+- 마이그레이션 파일 0001~0004의 설명과 주석을 한국어로 바꿨다. 로직은 그대로다.
+
 ## 미출시 — Silver를 aggregate 기준 공통 검증과 방문 도메인으로 확장
 
 - `events_clean` 공통 검증을 booking_id 대신 `aggregate_type`·`aggregate_id` 기준으로 바꾸고 공통 envelope에서 booking_id를 뺐다. 워크인·접수없음 이벤트가 공통 단계에서 버려지지 않는다.
