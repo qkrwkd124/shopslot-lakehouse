@@ -7,7 +7,7 @@ from pyspark.sql import SparkSession, functions as F
 TARGET = "lakehouse.bronze.shops"
 
 
-def main():
+def main() -> None:
     spark = SparkSession.builder.appName("shopslot-bronze-shops").getOrCreate()
     spark.sparkContext.setLogLevel("WARN")
     try:

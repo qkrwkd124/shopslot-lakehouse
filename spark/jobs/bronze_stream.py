@@ -4,7 +4,7 @@ import fcntl
 import json
 from pathlib import Path
 
-from pyspark.sql import SparkSession, functions as F
+from pyspark.sql import DataFrame, SparkSession, functions as F
 
 TABLE = "lakehouse.bronze.shopslot_events"
 TOPIC = "shopslot.events.v1"
@@ -12,7 +12,7 @@ BROKERS = "redpanda:9092"
 CHECKPOINT = Path("/opt/spark/checkpoints/shopslot-events-v1")
 
 
-def bronze_rows(source):
+def bronze_rows(source: DataFrame) -> DataFrame:
     # Keep the exact bytes as well as a convenient UTF-8 view. No JSON filtering.
     return source.select(
         F.col("value").cast("string").alias("payload"),
@@ -28,7 +28,7 @@ def bronze_rows(source):
     )
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--available-now", action="store_true",
                         help="Process offsets available at startup, then exit.")

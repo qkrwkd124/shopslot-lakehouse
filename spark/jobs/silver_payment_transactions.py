@@ -8,7 +8,7 @@ TARGET = "lakehouse.silver.payment_transactions_clean"
 SQL_DIR = Path(__file__).resolve().parents[1] / "sql" / "silver"
 
 
-def main():
+def main() -> None:
     spark = SparkSession.builder.appName(
         "shopslot-silver-payment-transactions"
     ).getOrCreate()

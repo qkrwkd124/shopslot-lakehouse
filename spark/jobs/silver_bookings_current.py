@@ -8,7 +8,7 @@ TARGET = "lakehouse.silver.bookings_current"
 SQL_DIR = Path(__file__).resolve().parents[1] / "sql" / "silver"
 
 
-def main():
+def main() -> None:
     spark = SparkSession.builder.appName("shopslot-silver-bookings-current").getOrCreate()
     spark.sparkContext.setLogLevel("WARN")
     try:

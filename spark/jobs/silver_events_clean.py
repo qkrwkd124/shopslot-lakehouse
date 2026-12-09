@@ -10,7 +10,7 @@ TARGET = "lakehouse.silver.events_clean"
 SQL_DIR = Path(__file__).resolve().parents[1] / "sql" / "silver"
 
 
-def main():
+def main() -> None:
     spark = SparkSession.builder.appName("shopslot-silver-events-clean").getOrCreate()
     spark.sparkContext.setLogLevel("WARN")
     try:

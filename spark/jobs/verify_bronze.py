@@ -6,7 +6,7 @@ from pyspark.sql import SparkSession, functions as F
 from bronze_stream import BROKERS, TABLE, TOPIC, bronze_rows
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--outbox-ids-file", type=Path)
     args = parser.parse_args()

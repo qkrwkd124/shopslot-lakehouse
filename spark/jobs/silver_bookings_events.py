@@ -1,7 +1,7 @@
 """Build typed booking lifecycle events from the common events_clean boundary."""
 from pathlib import Path
 
-from pyspark.sql import SparkSession
+from pyspark.sql import DataFrame, SparkSession
 
 from event_dq import write_event_dq
 
@@ -10,17 +10,17 @@ TARGET = "lakehouse.silver.booking_events_clean"
 SQL_DIR = Path(__file__).resolve().parents[1] / "sql" / "silver"
 
 
-def candidates(spark, source):
+def candidates(spark: SparkSession, source: DataFrame) -> DataFrame:
     source.createOrReplaceTempView("silver_events_input")
     return spark.sql((SQL_DIR / "parse_booking_events.sql").read_text())
 
 
-def clean_events(spark, parsed):
+def clean_events(spark: SparkSession, parsed: DataFrame) -> DataFrame:
     parsed.createOrReplaceTempView("silver_booking_event_candidates")
     return spark.sql((SQL_DIR / "booking_events_clean.sql").read_text())
 
 
-def main():
+def main() -> None:
     spark = SparkSession.builder.appName("shopslot-silver-booking-events").getOrCreate()
     spark.sparkContext.setLogLevel("WARN")
     try:

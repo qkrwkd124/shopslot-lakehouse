@@ -2,7 +2,7 @@
 from pyspark.sql import SparkSession
 
 
-def main():
+def main() -> None:
     spark = SparkSession.builder.appName("shopslot-iceberg-catalog-init").getOrCreate()
     spark.sparkContext.setLogLevel("WARN")
     try:

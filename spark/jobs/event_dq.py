@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from pyspark.sql import Window, functions as F
+from pyspark.sql import DataFrame, SparkSession, Window, functions as F
 
 TARGET = "lakehouse.silver.event_dq"
 MERGE_SOURCE_VIEW = "silver_event_dq_merge_source"
@@ -10,8 +10,8 @@ SQL_DIR = Path(__file__).resolve().parents[1] / "sql" / "silver"
 
 
 def write_event_dq(
-    spark,
-    rejected,
+    spark: SparkSession,
+    rejected: DataFrame,
     *,
     validation_stage: str,
     source_snapshot_id: int,
