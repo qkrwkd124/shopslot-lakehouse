@@ -7,7 +7,7 @@ COMPOSE := docker compose
 .PHONY: thrift-up thrift-stop thrift-logs
 .PHONY: dbt-build dbt-version dbt-debug dbt-booking-events dbt-booking dbt-shops refresh-shops
 .PHONY: bronze-once bronze-up bronze-stop bronze-logs bronze-shops verify-bronze
-.PHONY: silver-events-clean silver-bookings-events silver-bookings-current silver-visit-events silver-payment-events silver-payments-current silver-payment-transactions
+.PHONY: silver-events-clean silver-bookings-events silver-bookings-current silver-visit-events silver-payment-events silver-payments-current
 
 add-booking:
 	$(COMPOSE) --profile tools run --build --rm generator python add_booking.py
@@ -65,9 +65,6 @@ silver-payment-events:
 
 silver-payments-current:
 	$(COMPOSE) exec -T spark python3 /opt/spark/work-dir/spark/run.py submit /opt/spark/work-dir/spark/jobs/silver_payments_current.py
-
-silver-payment-transactions:
-	$(COMPOSE) exec -T spark python3 /opt/spark/work-dir/spark/run.py submit /opt/spark/work-dir/spark/jobs/silver_payment_transactions.py
 
 bronze-once:
 	$(COMPOSE) exec -T spark python3 /opt/spark/work-dir/spark/run.py submit /opt/spark/work-dir/spark/jobs/bronze_stream.py --available-now
