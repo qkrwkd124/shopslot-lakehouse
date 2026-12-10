@@ -3,13 +3,12 @@ WITH payment_events AS (
     SELECT *
     FROM silver_payment_events_clean
 ),
--- event_time이 같으면 이후 컬럼으로 결과를 결정론적으로 고른다.
--- Kafka partition 사이 offset은 업무 전역 순서가 아니므로 동률의 업무 순서는 보장하지 않는다.
+-- event_time이 같으면(분할 결제 등 같은 트랜잭션) kafka_offset으로 실제 기록 순서를 가른다.
+-- 파티션 키가 shop_id라 한 결제의 이벤트는 같은 파티션에 있어 offset 비교가 유효하다.
 latest_state AS (
     SELECT *, row_number() OVER (
         PARTITION BY payment_id
-        ORDER BY event_time DESC, bronze_ingested_at DESC,
-                 kafka_topic, kafka_partition, kafka_offset
+        ORDER BY event_time DESC, kafka_offset DESC
     ) AS state_rank
     FROM payment_events
 ),
@@ -17,16 +16,19 @@ latest_state AS (
 creation AS (
     SELECT *, row_number() OVER (
         PARTITION BY payment_id
-        ORDER BY event_time, bronze_ingested_at,
-                 kafka_topic, kafka_partition, kafka_offset
+        ORDER BY event_time, kafka_offset
     ) AS creation_rank
     FROM payment_events
     WHERE event_type = 'payment_requested'
 )
 SELECT
     s.payment_id,
+    -- 조상 ID는 결제의 모든 이벤트에서 같다(payment_events job의 행 사이 검사).
+    s.visit_id,
     s.booking_id,
     s.shop_id,
+    s.customer_id,
+    s.visit_type,
     s.request_amount_krw,
     s.payout_amount_krw,
     s.refund_amount_krw,
@@ -37,6 +39,7 @@ SELECT
     s.payment_transaction_id AS latest_transaction_id,
     s.transaction_type AS latest_transaction_type,
     s.amount_krw AS latest_transaction_amount_krw,
+    s.method AS latest_transaction_method,
     c.payment_id IS NULL AS is_orphan,
     s.event_id AS state_event_id,
     s.event_type AS state_event_type,
