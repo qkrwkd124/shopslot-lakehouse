@@ -1,19 +1,19 @@
 # Change log
 
-## 미출시 — 수납 취소를 거래 없는 청구로 제한
+## 2026-12-09 — 수납 취소를 거래 없는 청구로 제한
 
 - 마이그레이션 0004: `payment_status = 'canceled'`는 `payout_amount_krw = 0`, `refund_amount_krw = 0`일 때만 허용한다. 돈이 오간 수납은 환불 상태로 남는다.
 - P0 생성기 `cancel_payment`와 ORM CHECK를 같은 규칙으로 맞췄다.
 - 마이그레이션 파일 0001~0004의 설명과 주석을 한국어로 바꿨다. 로직은 그대로다.
 
-## 미출시 — Silver를 aggregate 기준 공통 검증과 방문 도메인으로 확장
+## 2026-12-01 — Silver를 aggregate 기준 공통 검증과 방문 도메인으로 확장
 
 - `events_clean` 공통 검증을 booking_id 대신 `aggregate_type`·`aggregate_id` 기준으로 바꾸고 공통 envelope에서 booking_id를 뺐다. 워크인·접수없음 이벤트가 공통 단계에서 버려지지 않는다.
 - 예약 parse는 payload에서 booking_id를 직접 꺼내고 aggregate 일치(`aggregate_mismatch`)를 먼저 검증한다. 새 P0로 예약 이벤트 20건이 모두 통과했다.
 - `visit_events_clean`을 추가했다(`make silver-visit-events`). 새 P0로 방문 10건(booked 7, walk_in 2, no_reception 1)이 통과했다. visit_id 유일성 검사는 이후 추가했으며 재실행 확인 전이다.
 - 결제 Silver는 아직 `payment_completed`와 events_clean.booking_id를 전제로 하므로 후속 변경이 필요하다.
 
-## 미출시 — 방문·차트 원천 모델 마이그레이션 추가
+## 2026-11-29 — 방문·차트 원천 모델 마이그레이션 추가
 
 - Alembic `20261129_0003`을 추가했다. `visits`(예약 방문·워크인·접수없음)와 `charts`(수납의 부모)를 만들고, `payments.booking_id`를 지워 `payments.id`가 `charts.id`를 가리키게 한다. `payment_transactions`에 `method`와 `payment_group_id`를 추가하고, 수납 상태에 `canceled`를 허용한다.
 - 기존 행은 그대로 변환한다. 체크인했거나 결제가 있는 예약마다 booked 방문을 만들고(체크인 시각은 outbox `checked_in` 이벤트, 없으면 `start_at`), 결제마다 같은 id의 차트를 만든다. 기존 거래는 `card`와 거래별 묶음 ID로 채운다.
@@ -23,13 +23,13 @@
 - 모든 outbox payload에 `aggregate_type`·`aggregate_id`를 추가했다(outbox 컬럼과 같은 값). Silver 공통 필수 ID를 도메인 ID 대신 aggregate 기준으로 검증하기 위한 변경이며 이벤트 수는 그대로다.
 - Spark Silver는 아직 `payment_completed`와 예약 기준 필수 ID를 전제로 하므로, 새 P0를 로컬 파이프라인에 흘리기 전에 Silver 변경이 필요하다.
 
-## 미출시 — 매장 영업일 원천 컬럼 추가
+## 2026-11-19 — 매장 영업일 원천 컬럼 추가
 
 - MySQL `shops`에 `opened_on`(영업 시작일)과 `closed_on`(마지막 영업일)을 `DATE`로 추가했다. 기존 행의 미확인 날짜는 `NULL`로 유지하며, 두 날짜가 모두 있으면 폐업일이 오픈일보다 앞설 수 없다.
 - `make generate-p0`로 새 P0 매장을 만들면 2026년 9월 1~3일의 오픈일을 설정한다.
 - `make refresh-shops`로 매장 Bronze 적재와 Silver `dim_shops` 생성·테스트를 순서대로 실행한다.
 
-## 미출시 — 매장 원본 Bronze 배치 적재
+## 2026-11-18 — 매장 원본 Bronze 배치 적재
 
 - `make bronze-shops`로 MySQL `shops` 전체를 Spark JDBC로 읽고 `lakehouse.bronze.shops`를 교체한다. 원천 컬럼에 Bronze 적재 시각만 추가한다.
 - 로컬에서 배치를 두 번 실행한 뒤 Bronze 3행, 고유 매장 ID 3개, MySQL 원본 3행을 확인했다.
