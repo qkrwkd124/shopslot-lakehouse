@@ -1,0 +1,41 @@
+version: 2
+
+models:
+  - name: shop_daily_revenue
+    description: >
+      매장 1곳 × 거래 날짜(수납일) 1일 = 1행. 그날 실제로 오간 돈의 요약이다.
+      날짜는 거래 발생 시각(occurred_at)을 한국 시간으로 자른 날이며, 원래 결제일이 아니다.
+      예를 들어 9/5에 받은 돈을 9/6에 환불하면 9/5는 +, 9/6은 −로 잡히고 과거 날짜 숫자는 바뀌지 않는다.
+      매장 영업 기간(개점일 ~ 폐점일 또는 어제)의 모든 날짜에 행이 있으며, 거래가 없는 날은 0이다.
+      합계와 건수만 둔다. 객단가·비율처럼 더할 수 없는 값은 조회할 때 계산한다.
+      원재료는 fact_payment_transactions이며 청구액·미수액은 거래가 아니라서 여기 없다(payments_current 참고).
+    columns:
+      - name: shop_id
+        description: 매장 ID. dim_shops와 조인한다.
+        data_tests: [not_null]
+      - name: shop_name
+        description: 매장 이름. 집계 시점의 dim_shops 값(현재값, SCD1)이라 매장 이름이 바뀌면 과거 행도 새 이름으로 보인다.
+      - name: report_date
+        description: 거래 날짜(수납일, 한국 시간). 매장 개점일부터 어제까지 하루도 빠짐없이 있다.
+        data_tests: [not_null]
+      - name: payout_krw
+        description: 그날 받은 돈의 합계(수납 거래 amount 합, 원). 환불을 빼기 전 금액이다.
+      - name: refund_krw
+        description: 그날 돌려준 돈의 합계(환불 거래 amount 합, 원). 양수로 적는다.
+      - name: net_revenue_krw
+        description: >
+          순매출(원) = payout_krw − refund_krw. 환불이 많은 날은 음수일 수 있다.
+          0이어도 거래가 없었다는 뜻은 아니다(받은 만큼 환불한 날). 거래 여부는 payout_count, refund_count로 본다.
+        data_tests: [not_null]
+      - name: card_krw
+        description: 카드 순매출(원) = 카드 수납 − 카드 환불. 환불은 원래 결제한 수단에서 빠진다.
+      - name: easy_pay_krw
+        description: 간편결제 순매출(원) = 간편결제 수납 − 간편결제 환불.
+      - name: bank_transfer_krw
+        description: 계좌이체 순매출(원) = 계좌이체 수납 − 계좌이체 환불.
+      - name: cash_krw
+        description: 현금 순매출(원) = 현금 수납 − 현금 환불. 네 수단의 합은 net_revenue_krw와 같다.
+      - name: payout_count
+        description: 그날 수납 거래 건수. 분할 결제는 결제수단마다 1건씩 센다(카드+현금이면 2건).
+      - name: refund_count
+        description: 그날 환불 거래 건수.
