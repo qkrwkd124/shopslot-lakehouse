@@ -1,0 +1,31 @@
+version: 2
+
+models:
+  - name: fact_payment_transactions
+    description: 한 행 = 수납 또는 환불 거래 1건. 거래 날짜(수납일) 기준 매출 통계의 원재료.
+    columns:
+      - name: payment_transaction_id
+        tests: [not_null, unique]
+      - name: shop_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_shops')
+              field: shop_id
+      - name: transaction_date
+        tests: [not_null]
+      - name: transaction_type
+        tests:
+          - accepted_values:
+              values: ['payment', 'refund']
+      - name: method
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['card', 'cash', 'bank_transfer', 'easy_pay']
+      - name: visit_type
+        tests:
+          - accepted_values:
+              values: ['booked', 'walk_in', 'no_reception']
+      - name: amount_krw
+        tests: [not_null]

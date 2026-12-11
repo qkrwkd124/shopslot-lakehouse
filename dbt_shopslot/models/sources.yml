@@ -9,6 +9,23 @@ sources:
         description: 공통 envelope 검증과 event_id 중복 제거를 마친 논리 이벤트 경계.
       - name: booking_events_clean
         description: dbt 모델과 결과를 비교할 기존 PySpark 예약 이벤트 clean 테이블.
+      - name: payment_events_clean
+        description: >
+          PySpark가 검증한 결제 도메인 이벤트(한 행 = 이벤트 1건). 수납·환불 이벤트 한 건이
+          거래 한 건이다. 아래 테스트는 Silver → Gold 계약이며, 깨지면 Gold를 만들지 않는다.
+        columns:
+          - name: event_id
+            tests: [not_null, unique]
+          - name: event_type
+            tests:
+              - accepted_values:
+                  values: ['payment_requested', 'payment_received', 'payment_refunded', 'payment_canceled']
+          - name: payment_id
+            tests: [not_null]
+          - name: shop_id
+            tests: [not_null]
+          - name: payment_transaction_id
+            tests: [unique]
 
   - name: bronze
     description: bronze 테이블
