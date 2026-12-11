@@ -242,6 +242,26 @@ services:
       DBT_SPARK_HOST: spark-thrift
     profiles: ["tools"]
 
+  # dbt 문서 사이트(모델·컬럼·테스트 설명과 lineage 그래프). 계속 떠 있는 웹서버라 별도 서비스로 두고 make up으로 함께 띄운다.
+  # 모델이 바뀌어도 자동 갱신되지 않는다. make dbt-docs로 다시 만든다(Airflow 도입 시 자동화 예정).
+  # 문서 생성(generate)은 카탈로그 정보를 읽으려고 Thrift에 연결한다. http://localhost:8081
+  dbt-docs:
+    build:
+      context: ./dbt_shopslot
+    volumes:
+      - ./dbt_shopslot/logs:/opt/dbt/logs
+      - ./dbt_shopslot/target:/opt/dbt/target
+    depends_on:
+      spark-thrift:
+        condition: service_healthy
+    environment:
+      DBT_SPARK_HOST: spark-thrift
+    ports:
+      - "8081:8081"
+    # 이미지의 ENTRYPOINT가 dbt라서, 두 명령을 이어 실행하려고 sh로 바꾼다.
+    entrypoint: ["sh", "-c"]
+    command: ["dbt docs generate && dbt docs serve --host 0.0.0.0 --port 8081 --no-browser"]
+
   bronze:
     <<: *spark-runtime
     profiles: ["streaming"]

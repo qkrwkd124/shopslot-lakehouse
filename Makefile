@@ -5,7 +5,7 @@ COMPOSE := docker compose
 .PHONY: up down reset migrate connector generate-p0 verify-p0 smoke logs ps api
 .PHONY: iceberg-up iceberg-demo iceberg-sql
 .PHONY: thrift-up thrift-stop thrift-logs
-.PHONY: dbt-build dbt-version dbt-debug dbt-booking-events dbt-booking dbt-shops refresh-shops
+.PHONY: dbt-build dbt-version dbt-debug dbt-booking-events dbt-booking dbt-shops refresh-shops dbt-gold dbt-docs
 .PHONY: bronze-once bronze-up bronze-stop bronze-logs bronze-shops verify-bronze
 .PHONY: silver-events-clean silver-bookings-events silver-bookings-current silver-visit-events silver-payment-events silver-payments-current
 
@@ -35,6 +35,15 @@ dbt-shops: dbt-build
 
 refresh-shops: bronze-shops
 	$(MAKE) dbt-shops
+
+# Gold 전체를 한 번의 dbt 실행으로 만든다. dbt가 의존 순서(dim → fact → 집계 → 테스트)를 정한다.
+# + 는 상위 source까지 선택해 Silver → Gold 계약 테스트(sources.yml)도 함께 돌린다.
+dbt-gold: dbt-build
+	$(COMPOSE) --profile tools run --rm dbt build --select +path:models/gold
+
+# dbt 문서 사이트는 make up으로 함께 뜬다. 모델이 바뀐 뒤 문서를 다시 만들 때 실행한다. http://localhost:8081
+dbt-docs:
+	$(COMPOSE) up -d --build --force-recreate dbt-docs
 
 dbt-version:
 	$(COMPOSE) --profile tools run --rm dbt --version
