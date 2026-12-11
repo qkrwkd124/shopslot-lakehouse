@@ -1,5 +1,16 @@
 # Change log
 
+## 2026-12-11 — 결제 Gold와 dbt 역할 정리
+
+- 역할을 Silver = PySpark, Gold = dbt로 정리했다. dbt 기본 스키마를 `silver_dbt`에서 `gold`로 바꿨다.
+- `fact_payment_transactions`: 한 행 = 수납·환불 거래 1건, 거래 날짜(수납일) 기준, 환불은 `signed_amount_krw` 음수. P0 기준 16행, 순매출 370,000원.
+- `shop_daily_revenue`: 매장 × 거래 날짜 일일 매출(수납·환불·순매출, 결제수단별, 건수)과 대사 테스트를 추가했다. P0 기준 300행.
+- `payment_events_clean`을 dbt source로 등록하고 Silver → Gold 계약 테스트(event_id·거래 ID 유일성, event_type 허용값)를 붙였다.
+- `dim_shops`를 Gold로 옮겼다. 정제할 게 없어 `bronze.shops`에서 바로 만든다.
+- `shop_daily_booking_metrics`는 깨진 예전 dbt Silver 모델 대신 PySpark `booking_events_clean`을 source로 읽는다.
+- `make dbt-gold`(Gold 전체 + 상위 source 테스트)와 dbt 문서 사이트(`dbt-docs`, http://localhost:8081)를 추가했다.
+- 별도 `payment_transactions_clean` 테이블과 job을 제거했다(거래 컬럼이 `payment_events_clean`에 모두 있음). `payments_current`는 같은 시각 동률을 offset 내림차순으로 가르도록 고쳤다.
+
 ## 2026-12-09 — 수납 취소를 거래 없는 청구로 제한
 
 - 마이그레이션 0004: `payment_status = 'canceled'`는 `payout_amount_krw = 0`, `refund_amount_krw = 0`일 때만 허용한다. 돈이 오간 수납은 환불 상태로 남는다.

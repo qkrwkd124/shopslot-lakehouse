@@ -11,7 +11,6 @@ make silver-bookings-events # events_clean에서 예약 이벤트 clean을 재�
 make silver-bookings-current # clean 전체 snapshot을 읽어 예약별 현재 상태를 재작성 후 종료
 make silver-payment-events # events_clean에서 결제 이벤트 clean을 재작성
 make silver-payments-current # 결제 이벤트에서 결제별 현재 상태를 재작성 후 종료
-make dbt-booking-events     # 별도 silver_dbt에 예약 clean을 생성하고 PySpark 결과와 비교
 make iceberg-sql
 ```
 

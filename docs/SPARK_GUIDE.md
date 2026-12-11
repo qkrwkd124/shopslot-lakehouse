@@ -8,7 +8,7 @@
 
 새 P0 매장의 오픈일은 `make generate-p0`에서 설정한다. 이미 생성한 매장의 미확인 날짜는 MySQL에 `NULL`로 남는다. 실제 날짜를 확인할 수 있으면 원천 `shops`를 갱신한 뒤 매장 적재를 실행한다.
 
-`make refresh-shops`는 매장 Bronze 적재가 성공한 뒤 `lakehouse.silver_dbt.dim_shops`를 생성하고 관련 dbt 테스트를 실행한다. 이미 적재된 Bronze로 Silver만 다시 만들려면 `make dbt-shops`를 실행한다.
+`make refresh-shops`는 매장 Bronze 적재가 성공한 뒤 Gold 차원 `lakehouse.gold.dim_shops`를 생성하고 관련 dbt 테스트를 실행한다. 이미 적재된 Bronze로 차원만 다시 만들려면 `make dbt-shops`를 실행한다. 처음 구축할 때는 `make bronze-shops` 후 `make dbt-gold`로 차원과 팩트를 한 번에 만든다([Gold 가이드](GOLD_GUIDE.md)).
 
 ```bash
 make bronze-shops

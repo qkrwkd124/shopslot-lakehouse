@@ -77,9 +77,9 @@ bronze.shopslot_events
 - `payments_current`: 결제 한 건당 수납·환불·미수 현재 요약 재구성
 - `event_dq`: 제외 이벤트를 `dq_key` 기준으로 멱등 MERGE
 
-### 4. PySpark 기준선에서 dbt로 단계적 이관
+### 4. Silver는 PySpark, Gold는 dbt
 
-기존 `lakehouse.silver` 결과를 기준선으로 유지하고 dbt 결과는 `lakehouse.silver_dbt`에 분리합니다. 첫 모델인 `booking_events_clean`은 예약 파싱·검증을 `ephemeral` 중간 모델로 분리하고, 기존 PySpark 결과와 양방향 `EXCEPT ALL` 비교를 통과해야 합니다.
+파싱·검증·행 사이 검사처럼 SQL만으로 표현하기 어려운 Silver는 PySpark가 맡고, SQL 모델링이 중심인 Gold는 dbt가 `lakehouse.gold`에 만듭니다. Gold는 매장 차원, 결제 거래 팩트(거래 1건 = 1행), 매장 일일 매출·예약 지표로 구성하고, Silver → Gold 계약 테스트와 일일 매출 대사 테스트를 함께 돌립니다. 자세한 내용은 [Gold 가이드](docs/GOLD_GUIDE.md)에 있습니다.
 
 dbt는 Spark를 대체하지 않습니다. dbt가 SQL·의존성·테스트를 관리하고 Spark Thrift가 SQL을 Spark에 전달하며, 실제 파일 저장과 snapshot commit은 Iceberg가 담당합니다.
 
@@ -142,7 +142,8 @@ make silver-bookings-current
 make silver-payment-events
 make silver-payments-current
 
-make dbt-booking-events
+make bronze-shops
+make dbt-gold
 ```
 
 `make smoke`는 로컬 볼륨을 초기화하는 명령입니다. 기존 실험 데이터를 보존하려면 사용하지 말고 `make up`, `make migrate`, `make connector`, `make generate-p0`, `make verify-p0`를 필요한 단계만 실행합니다.
@@ -156,13 +157,14 @@ make dbt-booking-events
 | MinIO Console | `http://localhost:9001` |
 | Spark Thrift / DBeaver Hive JDBC | `jdbc:hive2://localhost:10000/` |
 | Spark Thrift UI | `http://localhost:4042` |
+| dbt docs (모델·lineage) | `http://localhost:8081` |
 
 DBeaver에서는 Apache Hive 드라이버와 사용자명 `spark`, 빈 비밀번호를 사용합니다. 로컬 학습용 무인증 구성으로 외부 공개를 전제하지 않습니다.
 
 ```sql
 SHOW NAMESPACES IN lakehouse;
 SHOW TABLES IN lakehouse.silver;
-SHOW TABLES IN lakehouse.silver_dbt;
+SHOW TABLES IN lakehouse.gold;
 
 SELECT event_type, count(*)
 FROM lakehouse.silver.booking_events_clean
