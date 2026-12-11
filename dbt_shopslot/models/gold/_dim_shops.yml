@@ -2,7 +2,7 @@ version: 2
 
 models:
   - name: dim_shops
-    description: 매장 정보 테이블.
+    description: 매장 1곳 = 1행. 분석용 매장 차원(현재값, SCD1). bronze.shops에서 바로 만든다.
     columns:
       - name: shop_id
         description: 매장 식별자.

@@ -7,7 +7,7 @@ shopslot_lakehouse:
       host: "{{ env_var('DBT_SPARK_HOST', 'spark-thrift') }}"
       port: 10000
       user: dbt
-      schema: silver_dbt
+      schema: gold
       threads: 2
       connect_retries: 5
       connect_timeout: 60

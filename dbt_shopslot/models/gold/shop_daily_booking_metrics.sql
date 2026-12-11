@@ -13,7 +13,7 @@ with booking_counts as (
     cast(event_time as date) as report_date,
     count(case when event_type = 'booking_created' then 1 end) as created_count,
     count(case when event_type = 'booking_cancelled' then 1 end) as cancelled_count
-    from {{ ref('booking_events_clean') }}
+    from {{ source('existing_silver', 'booking_events_clean') }}
     where event_type in ('booking_created', 'booking_cancelled')
     group by shop_id, cast(event_time as date)
 ),

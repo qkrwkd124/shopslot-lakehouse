@@ -8,8 +8,8 @@ model-paths: ["models"]
 test-paths: ["tests"]
 clean-targets: ["target", "dbt_packages", "logs"]
 
-# dbt가 만들 모델은 기존 lakehouse.silver와 분리된 silver_dbt namespace에서
-# 먼저 검증한다. 실제 모델과 materialization 설정은 다음 단계에서 추가한다.
+# Silver는 PySpark가, Gold는 dbt가 만든다. dbt 모델은 profiles.yml의 기본 스키마인
+# lakehouse.gold에 만들어진다. dev/prod 환경 분리는 Airflow 도입 때 추가한다.
 models:
   shopslot_lakehouse:
     +file_format: iceberg
