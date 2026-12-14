@@ -1,0 +1,25 @@
+version: 2
+
+models:
+  - name: shop_daily_booking_metrics
+    description: >
+      매장 1곳 × 날짜 1일 = 1행. 그날 생긴 예약 생성·취소 건수다.
+      날짜는 각 이벤트가 일어난 날(event_time, 한국 시간)이다. 9/4에 만든 예약을 9/5에 취소하면
+      9/4 생성 1건, 9/5 취소 1건으로 따로 잡힌다(예약일 기준이 아니다).
+      매장 영업 기간(개점일 ~ 폐점일 또는 어제)의 모든 날짜에 행이 있고, 이벤트가 없는 날은 0이다.
+      입력은 PySpark Silver booking_events_clean(dbt source)이다.
+    columns:
+      - name: shop_id
+        description: 매장 ID. dim_shops와 조인한다.
+        data_tests: [not_null]
+      - name: shop_name
+        description: 매장 이름. dim_shops의 현재값(SCD1)이라 이름이 바뀌면 과거 행도 새 이름으로 보인다.
+      - name: report_date
+        description: 이벤트가 일어난 날짜(한국 시간). 매장 개점일부터 어제까지 하루도 빠짐없이 있다.
+        data_tests: [not_null]
+      - name: created_count
+        description: 그날 생성된 예약 수(booking_created 이벤트 건수). 날짜를 묶어 더해도 되는 가산 지표다.
+        data_tests: [not_null]
+      - name: cancelled_count
+        description: 그날 취소된 예약 수(booking_cancelled 이벤트 건수). 같은 날 만든 예약의 취소가 아니라 그날 일어난 취소다.
+        data_tests: [not_null]
