@@ -12,7 +12,7 @@
   "value.converter.schemas.enable": "false",
   "database.include.list": "shopslot",
   "table.include.list": "shopslot.outbox_events",
-  "snapshot.mode": "no_data",
+  "snapshot.mode": "when_needed",
   "include.schema.changes": "false",
   "schema.history.internal.kafka.bootstrap.servers": "redpanda:9092",
   "schema.history.internal.kafka.topic": "_shopslot_schema_history",
