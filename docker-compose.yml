@@ -295,6 +295,28 @@ services:
       timeout: 5s
       retries: 20
 
+  # 부하 생성기: 가상 시계로 매장 트래픽을 MySQL(+Outbox)에 계속 쓴다. make load-start / load-stop
+  load-generator:
+    build:
+      context: ./generator
+    depends_on:
+      mysql:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-shopslot}
+      MYSQL_USER: ${MYSQL_USER:-shopslot}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-shopslot}
+    volumes:
+      - ./generator:/app:ro
+    working_dir: /app
+    command: ["python", "-u", "load_generator.py", "--rate", "${LOAD_RATE:-20}"]
+    stop_grace_period: 30s
+    profiles: ["load"]
+
   generator:
     build:
       context: ./generator

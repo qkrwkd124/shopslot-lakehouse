@@ -1,13 +1,24 @@
 COMPOSE := docker compose
 .DEFAULT_GOAL := up
 
-.PHONY: add-booking add-dq-fixture add-booking-dq-fixture
+.PHONY: add-booking add-dq-fixture add-booking-dq-fixture load-start load-stop load-logs
 .PHONY: up down reset migrate connector generate-p0 verify-p0 smoke logs ps api
 .PHONY: iceberg-up iceberg-demo iceberg-sql
 .PHONY: thrift-up thrift-stop thrift-logs
 .PHONY: dbt-build dbt-version dbt-debug dbt-booking-events dbt-booking dbt-shops refresh-shops dbt-gold dbt-docs
 .PHONY: bronze-once bronze-up bronze-stop bronze-logs bronze-shops verify-bronze
 .PHONY: silver-events-clean silver-bookings-events silver-bookings-current silver-visit-events silver-payment-events silver-payments-current
+
+# 부하 생성기 (가상 시계, 초당 RATE개 이벤트). 멈췄다 다시 start하면 마지막 가상 시각부터 이어서 간다.
+RATE ?= 20
+load-start:
+	LOAD_RATE=$(RATE) $(COMPOSE) --profile load up -d --build load-generator
+
+load-stop:
+	$(COMPOSE) --profile load stop load-generator
+
+load-logs:
+	$(COMPOSE) --profile load logs -f --tail 50 load-generator
 
 add-booking:
 	$(COMPOSE) --profile tools run --build --rm generator python add_booking.py
