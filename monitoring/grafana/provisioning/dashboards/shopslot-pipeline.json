@@ -1,22 +1,28 @@
 {
-  "uid": "shopslot-pipeline",
-  "title": "ShopSlot 파이프라인",
-  "tags": [
-    "shopslot"
-  ],
-  "timezone": "browser",
-  "schemaVersion": 39,
-  "version": 1,
-  "refresh": "15s",
-  "time": {
-    "from": "now-30m",
-    "to": "now"
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
   },
+  "description": "MySQL Outbox → Debezium → Kafka → Bronze 데이터 흐름. 패널 제목은 답하려는 질문이고, 설명(ⓘ)에 쿼리 뜻을 적었다.",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "id": 2,
+  "links": [],
   "panels": [
     {
-      "type": "row",
-      "title": "지금 괜찮은가? (현재 값)",
-      "id": 1,
       "collapsed": false,
       "gridPos": {
         "h": 1,
@@ -24,41 +30,24 @@
         "x": 0,
         "y": 0
       },
-      "panels": []
+      "id": 1,
+      "panels": [],
+      "title": "지금 괜찮은가? (현재 값)",
+      "type": "row"
     },
     {
-      "type": "stat",
-      "title": "원천 이벤트 수",
-      "description": "MySQL outbox_events 행 수.\nshopslot_outbox_rows (커스텀 exporter, 15초마다 COUNT(*))",
-      "id": 2,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "gridPos": {
-        "h": 5,
-        "w": 5,
-        "x": 0,
-        "y": 1
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "shopslot_outbox_rows",
-          "instant": true
-        }
-      ],
+      "description": "MySQL outbox_events 행 수.\nshopslot_outbox_rows (커스텀 exporter, 15초마다 COUNT(*))",
       "fieldConfig": {
         "defaults": {
-          "unit": "none",
-          "decimals": 0,
           "color": {
             "mode": "thresholds"
           },
+          "decimals": 0,
+          "mappings": [],
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -67,11 +56,24 @@
                 "value": null
               }
             ]
-          }
+          },
+          "unit": "none"
         },
         "overrides": []
       },
+      "gridPos": {
+        "h": 5,
+        "w": 5,
+        "x": 0,
+        "y": 1
+      },
+      "id": 2,
       "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "percentChangeColorMode": "standard",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -79,44 +81,38 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "background",
-        "graphMode": "none",
-        "textMode": "value"
-      }
-    },
-    {
-      "type": "stat",
-      "title": "Bronze가 몇 건 뒤처졌나",
-      "description": "Kafka 최신 offset − Bronze가 커밋한 offset.\nSpark는 offset을 Kafka에 커밋하지 않아서 checkpoint 파일에서 읽는다.\n1분 트리거라 평소 0~1,200(초당 20건×60초)을 오간다. 계속 커지면 Bronze가 멈춘 것.",
-      "id": 3,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
+        "showPercentChange": false,
+        "textMode": "value",
+        "wideLayout": true
       },
-      "gridPos": {
-        "h": 5,
-        "w": 5,
-        "x": 5,
-        "y": 1
-      },
+      "pluginVersion": "11.4.0",
       "targets": [
         {
-          "refId": "A",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(redpanda_kafka_max_offset{redpanda_topic=\"shopslot.events.v1\"}) - sum(shopslot_bronze_committed_offset)",
-          "instant": true
+          "expr": "shopslot_outbox_rows",
+          "instant": true,
+          "refId": "A"
         }
       ],
+      "title": "원천 이벤트 수",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Kafka 최신 offset − Bronze가 커밋한 offset.\nSpark는 offset을 Kafka에 커밋하지 않아서 checkpoint 파일에서 읽는다.\n1분 트리거라 평소 0~1,200(초당 20건×60초)을 오간다. 계속 커지면 Bronze가 멈춘 것.",
       "fieldConfig": {
         "defaults": {
-          "unit": "none",
-          "decimals": 0,
           "color": {
             "mode": "thresholds"
           },
+          "decimals": 0,
+          "mappings": [],
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -133,11 +129,24 @@
                 "value": 6000
               }
             ]
-          }
+          },
+          "unit": "none"
         },
         "overrides": []
       },
+      "gridPos": {
+        "h": 5,
+        "w": 5,
+        "x": 5,
+        "y": 1
+      },
+      "id": 3,
       "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "percentChangeColorMode": "standard",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -145,44 +154,38 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "background",
-        "graphMode": "none",
-        "textMode": "value"
-      }
-    },
-    {
-      "type": "stat",
-      "title": "원천이 마지막으로 쓴 지 몇 초",
-      "description": "time() − 마지막 Outbox 행 저장 시각(created_at).\n생성기(웹서비스)가 멈추면 계속 커진다.",
-      "id": 4,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
+        "showPercentChange": false,
+        "textMode": "value",
+        "wideLayout": true
       },
-      "gridPos": {
-        "h": 5,
-        "w": 5,
-        "x": 10,
-        "y": 1
-      },
+      "pluginVersion": "11.4.0",
       "targets": [
         {
-          "refId": "A",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "time() - shopslot_outbox_latest_created_timestamp_seconds",
-          "instant": true
+          "expr": "sum(redpanda_kafka_max_offset{redpanda_topic=\"shopslot.events.v1\"}) - sum(shopslot_bronze_committed_offset)",
+          "instant": true,
+          "refId": "A"
         }
       ],
+      "title": "Bronze가 몇 건 뒤처졌나",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "time() − 마지막 Outbox 행 저장 시각(created_at).\n생성기(웹서비스)가 멈추면 계속 커진다.",
       "fieldConfig": {
         "defaults": {
-          "unit": "s",
-          "decimals": 0,
           "color": {
             "mode": "thresholds"
           },
+          "decimals": 0,
+          "mappings": [],
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -199,11 +202,24 @@
                 "value": 600
               }
             ]
-          }
+          },
+          "unit": "s"
         },
         "overrides": []
       },
+      "gridPos": {
+        "h": 5,
+        "w": 5,
+        "x": 10,
+        "y": 1
+      },
+      "id": 4,
       "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "percentChangeColorMode": "standard",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -211,44 +227,38 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "background",
-        "graphMode": "none",
-        "textMode": "value"
-      }
-    },
-    {
-      "type": "stat",
-      "title": "Bronze 마지막 배치 후 몇 초",
-      "description": "time() − 마지막으로 커밋된 Bronze 배치의 시작 시각.\n새 데이터가 없으면 배치가 안 돌아서 커진다. '원천이 마지막으로 쓴 지'와 같이 봐야 한다.",
-      "id": 5,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
+        "showPercentChange": false,
+        "textMode": "value",
+        "wideLayout": true
       },
-      "gridPos": {
-        "h": 5,
-        "w": 5,
-        "x": 15,
-        "y": 1
-      },
+      "pluginVersion": "11.4.0",
       "targets": [
         {
-          "refId": "A",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "time() - shopslot_bronze_batch_timestamp_seconds",
-          "instant": true
+          "expr": "time() - shopslot_outbox_latest_created_timestamp_seconds",
+          "instant": true,
+          "refId": "A"
         }
       ],
+      "title": "원천이 마지막으로 쓴 지 몇 초",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "time() − 마지막으로 커밋된 Bronze 배치의 시작 시각.\n새 데이터가 없으면 배치가 안 돌아서 커진다. '원천이 마지막으로 쓴 지'와 같이 봐야 한다.",
       "fieldConfig": {
         "defaults": {
-          "unit": "s",
-          "decimals": 0,
           "color": {
             "mode": "thresholds"
           },
+          "decimals": 0,
+          "mappings": [],
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -265,11 +275,24 @@
                 "value": 900
               }
             ]
-          }
+          },
+          "unit": "s"
         },
         "overrides": []
       },
+      "gridPos": {
+        "h": 5,
+        "w": 5,
+        "x": 15,
+        "y": 1
+      },
+      "id": 5,
       "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "percentChangeColorMode": "standard",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -277,44 +300,38 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "background",
-        "graphMode": "none",
-        "textMode": "value"
-      }
-    },
-    {
-      "type": "stat",
-      "title": "exporter 수집 상태",
-      "description": "shopslot_exporter_source_up의 최솟값. 1이면 MySQL·checkpoint 둘 다 정상, 0이면 하나 이상 읽기 실패(exporter 로그 확인).",
-      "id": 6,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
+        "showPercentChange": false,
+        "textMode": "value",
+        "wideLayout": true
       },
-      "gridPos": {
-        "h": 5,
-        "w": 4,
-        "x": 20,
-        "y": 1
-      },
+      "pluginVersion": "11.4.0",
       "targets": [
         {
-          "refId": "A",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "min(shopslot_exporter_source_up)",
-          "instant": true
+          "expr": "time() - shopslot_bronze_batch_timestamp_seconds",
+          "instant": true,
+          "refId": "A"
         }
       ],
+      "title": "Bronze 마지막 배치 후 몇 초",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "shopslot_exporter_source_up의 최솟값. 1이면 MySQL·checkpoint 둘 다 정상, 0이면 하나 이상 읽기 실패(exporter 로그 확인).",
       "fieldConfig": {
         "defaults": {
-          "unit": "none",
-          "decimals": 0,
           "color": {
             "mode": "thresholds"
           },
+          "decimals": 0,
+          "mappings": [],
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -327,11 +344,24 @@
                 "value": 1
               }
             ]
-          }
+          },
+          "unit": "none"
         },
         "overrides": []
       },
+      "gridPos": {
+        "h": 5,
+        "w": 4,
+        "x": 20,
+        "y": 1
+      },
+      "id": 6,
       "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "percentChangeColorMode": "standard",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -339,248 +369,545 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "background",
-        "graphMode": "none",
-        "textMode": "value"
-      }
+        "showPercentChange": false,
+        "textMode": "value",
+        "wideLayout": true
+      },
+      "pluginVersion": "11.4.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "min(shopslot_exporter_source_up)",
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "title": "exporter 수집 상태",
+      "type": "stat"
     },
     {
-      "type": "row",
-      "title": "단계별로 같이 흐르고 있나? (시간 흐름)",
-      "id": 7,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "생성기가 꺼져 있으면 0이 정상",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 4
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 5,
+        "x": 0,
+        "y": 6
+      },
+      "id": 13,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "percentChangeColorMode": "standard",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "pluginVersion": "11.4.0",
+      "targets": [
+        {
+          "disableTextWrap": false,
+          "editorMode": "builder",
+          "expr": "changes(shopslot_bronze_committed_batch_id[5m])",
+          "fullMetaSearch": false,
+          "includeNullMetadata": true,
+          "legendFormat": "__auto",
+          "range": true,
+          "refId": "A",
+          "useBackend": false
+        }
+      ],
+      "title": "Bronze 배치가 5분에 몇 번 돌았나",
+      "type": "stat"
+    },
+    {
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 6
+        "y": 10
       },
-      "panels": []
+      "id": 7,
+      "panels": [],
+      "title": "단계별로 같이 흐르고 있나? (시간 흐름)",
+      "type": "row"
     },
     {
-      "type": "timeseries",
-      "title": "단계별 누적 건수: 세 선이 같이 올라가야 정상",
-      "description": "Outbox(원천) / Kafka 최신 offset / Bronze 처리 offset.\n선 사이가 벌어지면 그 구간이 막힌 것. 예: Outbox만 오르고 Kafka가 평평하면 CDC(Debezium) 문제.\n참고: Kafka·Bronze offset에는 재스냅샷으로 다시 들어간 P0 57건이 더해져 있다.",
-      "id": 8,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
+      },
+      "description": "Outbox(원천) / Kafka 최신 offset / Bronze 처리 offset.\n선 사이가 벌어지면 그 구간이 막힌 것. 예: Outbox만 오르고 Kafka가 평평하면 CDC(Debezium) 문제.\n참고: Kafka·Bronze offset에는 재스냅샷으로 다시 들어간 P0 57건이 더해져 있다.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 5,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "none"
+        },
+        "overrides": []
       },
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 7
+        "y": 11
       },
+      "id": 8,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "11.4.0",
       "targets": [
         {
-          "refId": "A",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
           "expr": "shopslot_outbox_rows",
-          "legendFormat": "MySQL Outbox"
+          "legendFormat": "MySQL Outbox",
+          "refId": "A"
         },
         {
-          "refId": "B",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
           "expr": "sum(redpanda_kafka_max_offset{redpanda_topic=\"shopslot.events.v1\"})",
-          "legendFormat": "Kafka 최신 offset"
+          "legendFormat": "Kafka 최신 offset",
+          "refId": "B"
         },
         {
-          "refId": "C",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
           "expr": "sum(shopslot_bronze_committed_offset)",
-          "legendFormat": "Bronze 처리 offset"
+          "legendFormat": "Bronze 처리 offset",
+          "refId": "C"
         }
       ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 5,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      }
+      "title": "단계별 누적 건수: 세 선이 같이 올라가야 정상",
+      "type": "timeseries"
     },
     {
-      "type": "timeseries",
-      "title": "초당 처리량: 들어오는 속도와 가져가는 속도",
-      "description": "Outbox: deriv(게이지의 초당 기울기). Kafka 유입·Bronze 읽기: rate(누적 카운터의 초당 증가량).\n유입은 --rate 근처로 평평, Bronze 읽기는 1분마다 몰아서 가져가 톱니 모양.",
-      "id": 9,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
+      },
+      "description": "Outbox: deriv(게이지의 초당 기울기). Kafka 유입·Bronze 읽기: rate(누적 카운터의 초당 증가량).\n유입은 --rate 근처로 평평, Bronze 읽기는 1분마다 몰아서 가져가 톱니 모양.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 5,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "none"
+        },
+        "overrides": []
       },
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 7
+        "y": 11
       },
+      "id": 9,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "11.4.0",
       "targets": [
         {
-          "refId": "A",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
           "expr": "deriv(shopslot_outbox_rows[2m])",
-          "legendFormat": "Outbox 쓰기"
+          "legendFormat": "Outbox 쓰기",
+          "refId": "A"
         },
         {
-          "refId": "B",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
           "expr": "rate(redpanda_kafka_records_produced_total{redpanda_topic=\"shopslot.events.v1\"}[1m])",
-          "legendFormat": "Kafka 유입"
+          "legendFormat": "Kafka 유입",
+          "refId": "B"
         },
         {
-          "refId": "C",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
           "expr": "rate(redpanda_kafka_records_fetched_total{redpanda_topic=\"shopslot.events.v1\"}[1m])",
-          "legendFormat": "Kafka에서 읽기(Bronze)"
+          "legendFormat": "Kafka에서 읽기(Bronze)",
+          "refId": "C"
         }
       ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 5,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      }
+      "title": "초당 처리량: 들어오는 속도와 가져가는 속도",
+      "type": "timeseries"
     },
     {
-      "type": "timeseries",
-      "title": "Bronze lag 추이",
-      "description": "Kafka 최신 offset − Bronze 처리 offset을 시간 흐름으로. Bronze를 끄면 계속 오르고, 켜면 한 번에 떨어진다.",
-      "id": 10,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
+      },
+      "description": "Kafka 최신 offset − Bronze 처리 offset을 시간 흐름으로. Bronze를 끄면 계속 오르고, 켜면 한 번에 떨어진다.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 5,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "none"
+        },
+        "overrides": []
       },
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 15
+        "y": 19
       },
+      "id": 10,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "11.4.0",
       "targets": [
         {
-          "refId": "A",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
           "expr": "sum(redpanda_kafka_max_offset{redpanda_topic=\"shopslot.events.v1\"}) - sum(shopslot_bronze_committed_offset)",
-          "legendFormat": "Bronze lag (건)"
+          "legendFormat": "Bronze lag (건)",
+          "refId": "A"
         }
       ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 5,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      }
+      "title": "Bronze lag 추이",
+      "type": "timeseries"
     },
     {
-      "type": "timeseries",
-      "title": "CDC 공백 추이 (근사치)",
-      "description": "MySQL Outbox 행 수 − Redpanda가 브로커 시작 후 받은 건수.\nRedpanda가 재시작하면 카운터가 0부터 다시 세므로 절대값보다 '계속 커지는지'를 본다. 오늘 같은 binlog 유실이면 계속 커진다.",
-      "id": 11,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
+      },
+      "description": "MySQL Outbox 행 수 − Redpanda가 브로커 시작 후 받은 건수.\nRedpanda가 재시작하면 카운터가 0부터 다시 세므로 절대값보다 '계속 커지는지'를 본다. 오늘 같은 binlog 유실이면 계속 커진다.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 5,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "none"
+        },
+        "overrides": []
       },
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 15
+        "y": 19
       },
+      "id": 11,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "11.4.0",
       "targets": [
         {
-          "refId": "A",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
           "expr": "shopslot_outbox_rows - on() sum(redpanda_kafka_records_produced_total{redpanda_topic=\"shopslot.events.v1\"})",
-          "legendFormat": "Outbox − Kafka 유입"
+          "legendFormat": "Outbox − Kafka 유입",
+          "refId": "A"
         }
       ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 5,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      }
+      "title": "CDC 공백 추이 (근사치)",
+      "type": "timeseries"
     }
   ],
-  "description": "MySQL Outbox → Debezium → Kafka → Bronze 데이터 흐름. 패널 제목은 답하려는 질문이고, 설명(ⓘ)에 쿼리 뜻을 적었다."
+  "preload": false,
+  "refresh": "15s",
+  "schemaVersion": 40,
+  "tags": [
+    "shopslot"
+  ],
+  "templating": {
+    "list": []
+  },
+  "time": {
+    "from": "now-30m",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "ShopSlot 파이프라인",
+  "uid": "shopslot-pipeline",
+  "version": 3,
+  "weekStart": ""
 }
