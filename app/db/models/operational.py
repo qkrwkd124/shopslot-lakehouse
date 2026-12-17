@@ -15,7 +15,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.mysql import CHAR, DATETIME, INTEGER, SMALLINT
+from sqlalchemy.dialects.mysql import BIGINT, CHAR, DATETIME, INTEGER, SMALLINT
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, BaseModel
@@ -256,7 +256,9 @@ class OutboxEvent(Base):
         Index("idx_outbox_partition_time", "partition_key", "event_time"),
     )
 
-    event_id: Mapped[str] = mapped_column(CHAR(36), primary_key=True)
+    # 기본키는 저장 순서용 자동 증가 번호. event_id(UUID)는 밖으로 나가는 이벤트 신원이며 UNIQUE를 두지 않는다.
+    id: Mapped[int] = mapped_column(BIGINT(unsigned=True), primary_key=True, autoincrement=True)
+    event_id: Mapped[str] = mapped_column(CHAR(36))
     aggregate_type: Mapped[str] = mapped_column(String(64))
     aggregate_id: Mapped[str] = mapped_column(CHAR(36))
     event_type: Mapped[str] = mapped_column(String(64))
