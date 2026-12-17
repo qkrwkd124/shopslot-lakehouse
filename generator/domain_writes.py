@@ -1,11 +1,10 @@
-"""Operational writes shared by data generators.
+"""데이터 생성기들이 함께 쓰는 운영 DB 쓰기 함수.
 
-Each function saves business rows and its outbox event in the caller's transaction,
-the way the web service would. IDs come from MySQL AUTO_INCREMENT and business times
-are passed in, so a generator can drive its own (simulated) clock.
+각 함수는 업무 행과 그 Outbox 이벤트를 호출한 쪽의 트랜잭션 안에서 저장한다(웹서비스와 같은 방식).
+ID는 MySQL AUTO_INCREMENT가 정하고 업무 시각은 인자로 받아서, 생성기가 자기(가상) 시계를 쓸 수 있다.
 
-The SQL and payload shapes follow produce_p0_events.py. P0 keeps its own copy for now
-because its fixed 57-event dataset is the verification baseline.
+SQL과 payload 모양은 produce_p0_events.py를 따른다. P0는 57건 고정 데이터가 검증 기준이라
+당분간 자기 사본을 그대로 쓴다.
 """
 from __future__ import annotations
 
@@ -22,13 +21,13 @@ KST = ZoneInfo("Asia/Seoul")
 
 
 def mysql_datetime(value: datetime) -> datetime:
-    """Store the Asia/Seoul wall clock in MySQL's timezone-naive DATETIME."""
+    """한국 시각을 시간대 없는 MySQL DATETIME에 그대로 저장한다."""
     return value.astimezone(KST).replace(tzinfo=None)
 
 
 @contextmanager
 def transaction(connection: pymysql.connections.Connection) -> Iterator[pymysql.cursors.Cursor]:
-    """Commit all writes in the block together and roll back the whole block on error."""
+    """블록 안의 쓰기를 한 번에 커밋하고, 오류가 나면 블록 전체를 롤백한다."""
     try:
         with connection.cursor() as cursor:
             yield cursor
@@ -72,7 +71,7 @@ def insert_outbox_event(
     aggregate_type: str,
     aggregate_id: int,
 ) -> None:
-    """The aggregate is copied into the payload because Kafka consumers only see the payload."""
+    """Kafka 소비자는 payload만 받으므로 aggregate를 payload에도 복사한다."""
     payload = {**payload, "aggregate_type": aggregate_type, "aggregate_id": aggregate_id}
     cursor.execute(
         """
@@ -93,7 +92,7 @@ def insert_outbox_event(
     )
 
 
-# --- bookings -----------------------------------------------------------------
+# --- 예약 ------------------------------------------------------------------------
 
 
 def create_booking(
@@ -107,7 +106,7 @@ def create_booking(
     booked_price_krw: int,
     event_time: datetime,
 ) -> int:
-    """Insert a scheduled booking and its booking_created event. Returns the booking id."""
+    """scheduled 예약과 booking_created 이벤트를 저장하고 예약 ID를 돌려준다."""
     cursor.execute(
         """
         INSERT INTO bookings

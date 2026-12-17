@@ -1,12 +1,11 @@
-"""Continuous load generator: writes realistic clinic traffic into MySQL at a fixed rate.
+"""부하 생성기: 병원 트래픽을 정해진 속도로 MySQL에 계속 쓴다.
 
-Business times follow a simulated clock that only moves forward, so a few real hours
-produce weeks of business data. System times (created_at, Kafka, Bronze) stay real,
-which keeps CDC lag measurable. Every business action is one MySQL transaction with
-its outbox event, the same path the web service uses (MySQL -> Debezium -> Kafka).
+업무 시각은 앞으로만 흐르는 가상 시계를 따르므로, 실제 몇 시간에 몇 주치 업무 데이터가 생긴다.
+시스템 시각(created_at, Kafka, Bronze)은 실제 시각 그대로라 CDC 지연을 잴 수 있다.
+업무 1건 = MySQL 트랜잭션 1개 + Outbox 이벤트로, 웹서비스와 같은 경로(MySQL → Debezium → Kafka)를 탄다.
 
-Step 1: reference data, simulated clock, rate control, and the booking lifecycle
-(create, reschedule, cancel, no-show). Check-in, visits and payments come next.
+1단계: 기준 데이터, 가상 시계, 속도 조절, 예약 생애주기(생성·변경·취소·노쇼).
+체크인·방문·수납은 다음 단계에서 추가한다.
 """
 from __future__ import annotations
 
@@ -37,13 +36,13 @@ REGIONS = ["seoul", "gyeonggi", "incheon", "busan", "daegu", "daejeon", "gwangju
 SERVICES = [("consultation", 30_000, 30), ("standard_care", 80_000, 60), ("premium_care", 200_000, 90)]
 STAFF_PER_SHOP = 3
 
-# Shares of bookings by fate (confirmed 2026-12-14).
+# 예약의 결말 비율 (2026-12-14 확정).
 CANCEL_RATE = 0.10
 NO_SHOW_RATE = 0.05
 RESCHEDULE_RATE = 0.15
 
-BOOKING_HOURS = (8, 22)   # bookings are made online between 08:00 and 22:00
-SLOT_HOURS = (10, 19)     # appointment slots start between 10:00 and 19:30
+BOOKING_HOURS = (8, 22)   # 온라인 예약은 08:00~22:00 사이에 생긴다
+SLOT_HOURS = (10, 19)     # 예약 슬롯은 10:00~19:30 사이에 시작한다
 
 
 @dataclass
@@ -75,9 +74,9 @@ class Simulation:
         self.stopping = False
         bookings_per_day = sum(catalog.shop_weights) * args.bookings_per_shop_day
         window_seconds = (BOOKING_HOURS[1] - BOOKING_HOURS[0]) * 3600
-        self.arrival_rate = bookings_per_day / window_seconds  # bookings per simulated second
+        self.arrival_rate = bookings_per_day / window_seconds  # 가상 1초당 예약 수
 
-    # --- scheduling -----------------------------------------------------------
+    # --- 일정 관리 ------------------------------------------------------------
 
     def schedule(self, at: datetime, run: Callable[[], int]) -> None:
         heapq.heappush(self.queue, Action(at, next(self.seq), run))
@@ -92,7 +91,7 @@ class Simulation:
             return opens + timedelta(days=1)
         return candidate
 
-    # --- booking lifecycle ----------------------------------------------------
+    # --- 예약 생애주기 --------------------------------------------------------
 
     def pick_start_at(self, created_at: datetime) -> datetime:
         while True:
@@ -134,14 +133,14 @@ class Simulation:
                 at, lambda old=start_at, new=new_start_at: self.reschedule(booking_id, shop_id, old, new)
             )
             start_at = new_start_at
-            created_at = at  # later actions must come after the reschedule
+            created_at = at  # 이후 일정은 예약 변경 시각 뒤에 와야 한다
 
         roll = self.rng.random()
         if roll < CANCEL_RATE:
             self.schedule(self.between(created_at, start_at), lambda: self.cancel(booking_id, shop_id))
         elif roll < CANCEL_RATE + NO_SHOW_RATE:
             self.schedule(start_at + timedelta(minutes=30), lambda: self.no_show(booking_id, shop_id))
-        # else: checked in at start_at (step 2: visits)
+        # 나머지: 예약 시각에 체크인 (2단계: 방문)
         return 1
 
     def reschedule(self, booking_id: int, shop_id: int, old: datetime, new: datetime) -> int:
@@ -162,7 +161,7 @@ class Simulation:
             mark_no_show(cursor, booking_id=booking_id, shop_id=shop_id, event_time=self.clock)
         return 1
 
-    # --- main loop ------------------------------------------------------------
+    # --- 메인 루프 ------------------------------------------------------------
 
     def run(self) -> None:
         self.schedule(self.next_arrival_after(self.clock), self.booking_arrival)
@@ -173,7 +172,7 @@ class Simulation:
             self.clock = max(self.clock, action.at)
             self.events_total += action.run()
 
-            # Rate control: never run ahead of --rate events per real second.
+            # 속도 조절: 실제 1초에 --rate개보다 많이 쓰지 않는다.
             elapsed = time.monotonic() - started
             ahead = self.events_total / self.args.rate - elapsed
             if ahead > 0:
@@ -191,11 +190,11 @@ class Simulation:
         print(f"stopped at sim_clock={self.clock.isoformat()} events={self.events_total}", flush=True)
 
 
-# --- reference data -------------------------------------------------------------
+# --- 기준 데이터 -----------------------------------------------------------------
 
 
 def ensure_reference_data(connection, args, rng: random.Random) -> Catalog:
-    """Create load shops, services, staff and customers once; reuse them on restart."""
+    """부하용 매장·서비스·직원·고객을 처음 한 번만 만들고, 재시작하면 재사용한다."""
     with transaction(connection) as cursor:
         cursor.execute("SELECT id FROM shops WHERE shop_name LIKE %s ORDER BY id", (f"{SHOP_NAME_PREFIX}%",))
         shop_ids = [row[0] for row in cursor.fetchall()]
@@ -239,14 +238,14 @@ def ensure_reference_data(connection, args, rng: random.Random) -> Catalog:
         cursor.execute("SELECT id FROM customers ORDER BY id DESC LIMIT %s", (args.customers,))
         customer_ids = [row[0] for row in cursor.fetchall()]
 
-    # One shop is much bigger than the rest (hot partition experiment: key = shop_id).
+    # 매장 하나를 다른 매장보다 크게 만든다(핫 파티션 실험: 파티션 키 = shop_id).
     weights = [1] * len(shop_ids)
     weights[0] = args.big_shop_factor
     return Catalog(shop_ids, weights, services, staffs, customer_ids)
 
 
 def starting_clock(connection, catalog: Catalog, start: date) -> datetime:
-    """Resume from the latest business time already written for load shops."""
+    """부하 매장에 이미 쓴 마지막 업무 시각부터 이어서 시작한다."""
     placeholders = ", ".join(["%s"] * len(catalog.shop_ids))
     with transaction(connection) as cursor:
         cursor.execute(
@@ -287,7 +286,7 @@ def main() -> None:
               f"rate={args.rate}/s", flush=True)
         simulation = Simulation(connection, catalog, args, rng, clock)
 
-        def stop(signum, frame):  # finish the current transaction, then exit
+        def stop(signum, frame):  # 진행 중인 트랜잭션을 끝낸 뒤 종료한다
             simulation.stopping = True
 
         signal.signal(signal.SIGTERM, stop)
