@@ -254,3 +254,154 @@ def mark_no_show(
         aggregate_type="booking",
         aggregate_id=booking_id,
     )
+
+
+# --- 방문 ------------------------------------------------------------------------
+
+
+def insert_visit_row(
+    cursor: pymysql.cursors.Cursor,
+    *,
+    visit_type: str,
+    booking_id: int | None,
+    shop_id: int,
+    customer_id: int,
+    checked_in_at: datetime,
+) -> int:
+    """visits 행만 저장하고 방문 ID를 돌려준다. 이벤트는 호출한 쪽이 순서에 맞춰 넣는다."""
+    cursor.execute(
+        """
+        INSERT INTO visits (booking_id, shop_id, customer_id, visit_type, checked_in_at)
+        VALUES (%s, %s, %s, %s, %s)
+        """,
+        (booking_id, shop_id, customer_id, visit_type, mysql_datetime(checked_in_at)),
+    )
+    return cursor.lastrowid
+
+
+def insert_visit_created_event(
+    cursor: pymysql.cursors.Cursor,
+    *,
+    visit_id: int,
+    visit_type: str,
+    booking_id: int | None,
+    shop_id: int,
+    customer_id: int,
+    checked_in_at: datetime,
+) -> None:
+    event_id = new_event_id()
+    payload = {
+        **base_event_payload(
+            event_id=event_id,
+            event_type="visit_created",
+            event_time=checked_in_at,
+            booking_id=booking_id,
+            shop_id=shop_id,
+        ),
+        "visit_id": visit_id,
+        "visit_type": visit_type,
+        "customer_id": customer_id,
+        "checked_in_at": checked_in_at.isoformat(),
+    }
+    insert_outbox_event(
+        cursor,
+        event_id=event_id,
+        event_type="visit_created",
+        shop_id=shop_id,
+        payload=payload,
+        event_time=checked_in_at,
+        aggregate_type="visit",
+        aggregate_id=visit_id,
+    )
+
+
+def create_walk_in_visit(
+    cursor: pymysql.cursors.Cursor,
+    *,
+    shop_id: int,
+    customer_id: int,
+    checked_in_at: datetime,
+    visit_type: str = "walk_in",
+) -> int:
+    """예약 없이 온 방문(walk_in)이나 접수 없는 방문(no_reception)을 저장하고 visit_created를 넣는다."""
+    visit_id = insert_visit_row(
+        cursor,
+        visit_type=visit_type,
+        booking_id=None,
+        shop_id=shop_id,
+        customer_id=customer_id,
+        checked_in_at=checked_in_at,
+    )
+    insert_visit_created_event(
+        cursor,
+        visit_id=visit_id,
+        visit_type=visit_type,
+        booking_id=None,
+        shop_id=shop_id,
+        customer_id=customer_id,
+        checked_in_at=checked_in_at,
+    )
+    return visit_id
+
+
+def check_in_booking(
+    cursor: pymysql.cursors.Cursor,
+    *,
+    booking_id: int,
+    shop_id: int,
+    customer_id: int,
+    event_time: datetime,
+) -> int:
+    """예약을 checked_in으로 끝내고 booked 방문을 연다. 한 트랜잭션 안에서 이벤트 두 개를 넣는다.
+
+    소비자가 순서대로 보도록 checked_in을 visit_created보다 먼저 Outbox에 넣는다.
+    checked_in payload에 visit_id를 실어야 해서, 방문 행을 먼저 저장해 ID를 받은 뒤 이벤트를 넣는다.
+    """
+    cursor.execute(
+        """
+        UPDATE bookings SET status = 'checked_in'
+        WHERE id = %s AND status IN ('scheduled', 'rescheduled')
+        """,
+        (booking_id,),
+    )
+    require_one_updated(cursor, operation="checked_in")
+    visit_id = insert_visit_row(
+        cursor,
+        visit_type="booked",
+        booking_id=booking_id,
+        shop_id=shop_id,
+        customer_id=customer_id,
+        checked_in_at=event_time,
+    )
+    event_id = new_event_id()
+    payload = {
+        **base_event_payload(
+            event_id=event_id,
+            event_type="checked_in",
+            event_time=event_time,
+            booking_id=booking_id,
+            shop_id=shop_id,
+        ),
+        "status": "checked_in",
+        "visit_id": visit_id,
+    }
+    insert_outbox_event(
+        cursor,
+        event_id=event_id,
+        event_type="checked_in",
+        shop_id=shop_id,
+        payload=payload,
+        event_time=event_time,
+        aggregate_type="booking",
+        aggregate_id=booking_id,
+    )
+    insert_visit_created_event(
+        cursor,
+        visit_id=visit_id,
+        visit_type="booked",
+        booking_id=booking_id,
+        shop_id=shop_id,
+        customer_id=customer_id,
+        checked_in_at=event_time,
+    )
+    return visit_id

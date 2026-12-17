@@ -5,7 +5,8 @@
 업무 1건 = MySQL 트랜잭션 1개 + Outbox 이벤트로, 웹서비스와 같은 경로(MySQL → Debezium → Kafka)를 탄다.
 
 1단계: 기준 데이터, 가상 시계, 속도 조절, 예약 생애주기(생성·변경·취소·노쇼).
-체크인·방문·수납은 다음 단계에서 추가한다.
+2단계: 예약 시각 체크인(booked 방문), 예약 없이 오는 워크인 방문.
+수납은 다음 단계에서 추가한다.
 """
 from __future__ import annotations
 
@@ -25,7 +26,9 @@ import pymysql
 from domain_writes import (
     KST,
     cancel_booking,
+    check_in_booking,
     create_booking,
+    create_walk_in_visit,
     mark_no_show,
     reschedule_booking,
     transaction,
@@ -40,9 +43,13 @@ STAFF_PER_SHOP = 3
 CANCEL_RATE = 0.10
 NO_SHOW_RATE = 0.05
 RESCHEDULE_RATE = 0.15
+# 워크인은 전체 방문의 20%. 예약 방문은 예약의 85%(취소 10%·노쇼 5% 제외)이므로
+# 워크인 수 = 예약 방문 수 × 0.2 / 0.8 = 예약 수 × 0.85 × 0.25
+WALK_IN_PER_BOOKING = (1 - CANCEL_RATE - NO_SHOW_RATE) * 0.25
 
 BOOKING_HOURS = (8, 22)   # 온라인 예약은 08:00~22:00 사이에 생긴다
 SLOT_HOURS = (10, 19)     # 예약 슬롯은 10:00~19:30 사이에 시작한다
+CLINIC_HOURS = (10, 20)   # 워크인은 진료 시간 10:00~20:00 사이에 온다
 
 
 @dataclass
@@ -75,16 +82,21 @@ class Simulation:
         bookings_per_day = sum(catalog.shop_weights) * args.bookings_per_shop_day
         window_seconds = (BOOKING_HOURS[1] - BOOKING_HOURS[0]) * 3600
         self.arrival_rate = bookings_per_day / window_seconds  # 가상 1초당 예약 수
+        clinic_seconds = (CLINIC_HOURS[1] - CLINIC_HOURS[0]) * 3600
+        self.walk_in_rate = bookings_per_day * WALK_IN_PER_BOOKING / clinic_seconds
 
     # --- 일정 관리 ------------------------------------------------------------
 
     def schedule(self, at: datetime, run: Callable[[], int]) -> None:
         heapq.heappush(self.queue, Action(at, next(self.seq), run))
 
-    def next_arrival_after(self, moment: datetime) -> datetime:
-        candidate = moment + timedelta(seconds=self.rng.expovariate(self.arrival_rate))
-        opens = candidate.replace(hour=BOOKING_HOURS[0], minute=0, second=0, microsecond=0)
-        closes = candidate.replace(hour=BOOKING_HOURS[1], minute=0, second=0, microsecond=0)
+    def next_arrival_after(
+        self, moment: datetime, rate: float | None = None, hours: tuple[int, int] = BOOKING_HOURS
+    ) -> datetime:
+        """지수분포 간격으로 다음 도착 시각을 뽑는다. 운영 시간 밖이면 다음 운영 시작으로 미룬다."""
+        candidate = moment + timedelta(seconds=self.rng.expovariate(rate or self.arrival_rate))
+        opens = candidate.replace(hour=hours[0], minute=0, second=0, microsecond=0)
+        closes = candidate.replace(hour=hours[1], minute=0, second=0, microsecond=0)
         if candidate < opens:
             return opens
         if candidate >= closes:
@@ -140,7 +152,31 @@ class Simulation:
             self.schedule(self.between(created_at, start_at), lambda: self.cancel(booking_id, shop_id))
         elif roll < CANCEL_RATE + NO_SHOW_RATE:
             self.schedule(start_at + timedelta(minutes=30), lambda: self.no_show(booking_id, shop_id))
-        # 나머지: 예약 시각에 체크인 (2단계: 방문)
+        else:
+            # 예약 시각 0~10분 전에 도착해 체크인한다.
+            arrives_at = start_at - timedelta(minutes=self.rng.randint(0, 10))
+            self.schedule(arrives_at, lambda: self.check_in(booking_id, shop_id, customer_id))
+        return 1
+
+    def check_in(self, booking_id: int, shop_id: int, customer_id: int) -> int:
+        with transaction(self.connection) as cursor:
+            check_in_booking(
+                cursor, booking_id=booking_id, shop_id=shop_id,
+                customer_id=customer_id, event_time=self.clock,
+            )
+        return 2  # checked_in + visit_created
+
+    def walk_in_arrival(self) -> int:
+        self.schedule(
+            self.next_arrival_after(self.clock, self.walk_in_rate, CLINIC_HOURS), self.walk_in_arrival
+        )
+        c = self.catalog
+        shop_id = self.rng.choices(c.shop_ids, weights=c.shop_weights)[0]
+        with transaction(self.connection) as cursor:
+            create_walk_in_visit(
+                cursor, shop_id=shop_id, customer_id=self.rng.choice(c.customer_ids),
+                checked_in_at=self.clock,
+            )
         return 1
 
     def reschedule(self, booking_id: int, shop_id: int, old: datetime, new: datetime) -> int:
@@ -165,6 +201,9 @@ class Simulation:
 
     def run(self) -> None:
         self.schedule(self.next_arrival_after(self.clock), self.booking_arrival)
+        self.schedule(
+            self.next_arrival_after(self.clock, self.walk_in_rate, CLINIC_HOURS), self.walk_in_arrival
+        )
         started = time.monotonic()
         last_report = started
         while not self.stopping:
