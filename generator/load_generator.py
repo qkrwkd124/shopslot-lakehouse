@@ -7,7 +7,7 @@
 1단계: 기준 데이터, 가상 시계, 속도 조절, 예약 생애주기(생성·변경·취소·노쇼).
 2단계: 예약 시각 체크인(booked 방문), 예약 없이 오는 워크인 방문.
 3단계: 방문마다 수납 요청과 수납(단일·분할·덜 낸 뒤 나중에 재수납), 접수 없이 바로 수납.
-환불·수납 취소·불량 이벤트는 다음 단계에서 추가한다.
+4단계: 환불(전액·부분), 결제수단 변경(전액 환불 후 재수납), 수납 취소, 불량 이벤트 0.1%.
 """
 from __future__ import annotations
 
@@ -29,12 +29,16 @@ from domain_writes import (
     cancel_booking,
     check_in_booking,
     create_booking,
+    BAD_EVENT_KINDS,
     PaymentRef,
+    cancel_payment,
     collect_payment,
     create_no_reception_payment,
     create_payment_request,
     create_walk_in_visit,
+    insert_bad_event,
     mark_no_show,
+    refund_payment,
     reschedule_booking,
     transaction,
 )
@@ -65,6 +69,13 @@ UNDERPAID_RATE = 0.05           # 일부만 내고 1~7일 뒤 나머지를 낸 �
 METHODS = ["card", "easy_pay", "cash", "bank_transfer"]
 METHOD_WEIGHTS = [70, 15, 10, 5]
 
+# 환불·취소 (4단계)
+PAYMENT_CANCEL_RATE = 0.02      # 수납 요청 후 돈을 받기 전에 요청을 취소한 비율
+REFUND_RATE = 0.03              # 다 받은 수납 중 1~14일 뒤 환불한 비율
+FULL_REFUND_SHARE = 0.6         # 환불 중 전액 환불 비율(나머지는 한 결제수단에서 일부 환불)
+REPAYMENT_RATE = 0.01           # 다 받은 수납 중 결제수단을 바꾼 비율(전액 환불 → 몇 분 뒤 다른 수단으로 재수납)
+BAD_EVENT_RATE = 0.001          # 정상 이벤트 대비 불량 이벤트 비율(Silver 검증이 걸러야 한다)
+
 
 @dataclass
 class Catalog:
@@ -92,6 +103,7 @@ class Simulation:
         self.queue: list[Action] = []
         self.seq = itertools.count()
         self.events_total = 0
+        self.bad_events = 0
         self.stopping = False
         bookings_per_day = sum(catalog.shop_weights) * args.bookings_per_shop_day
         window_seconds = (BOOKING_HOURS[1] - BOOKING_HOURS[0]) * 3600
@@ -236,29 +248,91 @@ class Simulation:
                 request_amount_krw=amount, event_time=self.clock,
             )
         at = self.clock + timedelta(minutes=self.rng.randint(*PAY_DELAY_MINUTES))
-        self.schedule(at, lambda: self.pay(ref, amount))
+        if self.rng.random() < PAYMENT_CANCEL_RATE:
+            self.schedule(at, lambda: self.cancel_request(ref))
+        else:
+            self.schedule(at, lambda: self.pay(ref, amount))
+        return 1
+
+    def cancel_request(self, ref: PaymentRef) -> int:
+        with transaction(self.connection) as cursor:
+            cancel_payment(cursor, ref, event_time=self.clock)
         return 1
 
     def pay(self, ref: PaymentRef, amount: int) -> int:
         roll = self.rng.random()
+        fully_paid = True
         if roll < SPLIT_RATE:
             card = self.part_of(amount)
             parts = [("card", card), ("cash", amount - card)]
         elif roll < SPLIT_RATE + UNDERPAID_RATE:
             first = self.part_of(amount)
             parts = [(self.pick_method(), first)]
+            fully_paid = False
             later = self.clock + timedelta(days=self.rng.randint(1, 7))
-            self.schedule(later, lambda: self.pay_rest(ref, amount - first))
+            self.schedule(later, lambda: self.pay_rest(ref, amount - first, parts))
         else:
             parts = [(self.pick_method(), amount)]
         with transaction(self.connection) as cursor:
-            return collect_payment(cursor, ref, parts=parts, event_time=self.clock)
+            count = collect_payment(cursor, ref, parts=parts, event_time=self.clock)
+        if fully_paid:
+            self.after_fully_paid(ref, parts)
+        return count
 
-    def pay_rest(self, ref: PaymentRef, amount: int) -> int:
+    def pay_rest(self, ref: PaymentRef, amount: int, earlier: list[tuple[str, int]]) -> int:
+        parts = [(self.pick_method(), amount)]
         with transaction(self.connection) as cursor:
-            return collect_payment(
-                cursor, ref, parts=[(self.pick_method(), amount)], event_time=self.clock
+            count = collect_payment(cursor, ref, parts=parts, event_time=self.clock)
+        self.after_fully_paid(ref, earlier + parts)
+        return count
+
+    # --- 환불 ----------------------------------------------------------------
+
+    def after_fully_paid(self, ref: PaymentRef, parts: list[tuple[str, int]]) -> None:
+        """다 받은 수납의 뒷일을 정한다. parts는 지금까지 받은 (결제수단, 금액) 전부다."""
+        roll = self.rng.random()
+        if roll < REPAYMENT_RATE:
+            at = self.clock + timedelta(minutes=self.rng.randint(10, 60))
+            self.schedule(at, lambda: self.change_method(ref, parts))
+        elif roll < REPAYMENT_RATE + REFUND_RATE:
+            at = self.clock + timedelta(days=self.rng.randint(1, 14))
+            self.schedule(at, lambda: self.refund(ref, parts))
+
+    def refund(self, ref: PaymentRef, parts: list[tuple[str, int]]) -> int:
+        if self.rng.random() < FULL_REFUND_SHARE:
+            refunds = parts  # 받은 수단 그대로 전부 돌려준다
+        else:
+            method, amount = self.rng.choice(parts)
+            refunds = [(method, max(1000, self.part_of(amount)))]
+        with transaction(self.connection) as cursor:
+            return refund_payment(cursor, ref, parts=refunds, event_time=self.clock)
+
+    def change_method(self, ref: PaymentRef, parts: list[tuple[str, int]]) -> int:
+        """전액 환불하며 재수납 표시를 남기고, 몇 분 뒤 다른 결제수단으로 다시 받는다."""
+        with transaction(self.connection) as cursor:
+            count = refund_payment(
+                cursor, ref, parts=parts, event_time=self.clock, needs_repayment=True
             )
+        total = sum(amount for _, amount in parts)
+        old_methods = {method for method, _ in parts}
+        new_method = self.rng.choice([m for m in METHODS if m not in old_methods] or METHODS)
+        at = self.clock + timedelta(minutes=self.rng.randint(1, 5))
+        self.schedule(at, lambda: self.recollect(ref, new_method, total))
+        return count
+
+    def recollect(self, ref: PaymentRef, method: str, amount: int) -> int:
+        with transaction(self.connection) as cursor:
+            return collect_payment(cursor, ref, parts=[(method, amount)], event_time=self.clock)
+
+    # --- 불량 이벤트 -----------------------------------------------------------
+
+    def inject_bad_event(self) -> int:
+        kind = self.rng.choice(list(BAD_EVENT_KINDS))
+        with transaction(self.connection) as cursor:
+            if not insert_bad_event(cursor, kind=kind):
+                return 0
+        self.bad_events += 1
+        return 1
 
     def reschedule(self, booking_id: int, shop_id: int, old: datetime, new: datetime) -> int:
         with transaction(self.connection) as cursor:
@@ -290,7 +364,10 @@ class Simulation:
         while not self.stopping:
             action = heapq.heappop(self.queue)
             self.clock = max(self.clock, action.at)
-            self.events_total += action.run()
+            count = action.run()
+            if self.rng.random() < BAD_EVENT_RATE * count:
+                count += self.inject_bad_event()
+            self.events_total += count
 
             # 속도 조절: 실제 1초에 --rate개보다 많이 쓰지 않는다.
             elapsed = time.monotonic() - started
@@ -303,7 +380,8 @@ class Simulation:
                 rate = self.events_total / (now - started)
                 print(
                     f"sim_clock={self.clock.isoformat(timespec='minutes')} "
-                    f"events={self.events_total} avg_rate={rate:.1f}/s pending={len(self.queue)}",
+                    f"events={self.events_total} bad={self.bad_events} avg_rate={rate:.1f}/s "
+                    f"pending={len(self.queue)}",
                     flush=True,
                 )
                 last_report = now
