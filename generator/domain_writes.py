@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import uuid
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Iterator
 from zoneinfo import ZoneInfo
@@ -405,3 +406,253 @@ def check_in_booking(
         checked_in_at=event_time,
     )
     return visit_id
+
+
+# --- 수납 ------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class PaymentRef:
+    """수납 이벤트가 매번 싣고 다니는 소속 정보(event-carried state)."""
+
+    payment_id: int
+    visit_id: int
+    visit_type: str
+    booking_id: int | None
+    shop_id: int
+    customer_id: int
+
+
+def payment_payload_head(
+    ref: PaymentRef, *, event_id: str, event_type: str, event_time: datetime
+) -> dict[str, Any]:
+    return {
+        **base_event_payload(
+            event_id=event_id,
+            event_type=event_type,
+            event_time=event_time,
+            booking_id=ref.booking_id,
+            shop_id=ref.shop_id,
+        ),
+        "payment_id": ref.payment_id,
+        "visit_id": ref.visit_id,
+        "visit_type": ref.visit_type,
+        "customer_id": ref.customer_id,
+    }
+
+
+def payment_state_for(
+    *, request_amount: int, paid_amount: int, refund_amount: int, needs_repayment: bool
+) -> tuple[str, int]:
+    """거래가 반영된 뒤의 수납 상태와 실제 미수액을 돌려준다(P0와 같은 규칙)."""
+    if not 0 <= paid_amount <= request_amount:
+        raise RuntimeError(f"paid amount out of range: paid={paid_amount}, request={request_amount}")
+    if needs_repayment or refund_amount == 0:
+        if paid_amount == request_amount:
+            return "paid", 0
+        return "unpaid", request_amount - paid_amount
+    if paid_amount == request_amount:
+        return "paid", 0
+    if paid_amount == 0:
+        return "refunded", 0
+    return "partially_refunded", 0
+
+
+def create_payment_request(
+    cursor: pymysql.cursors.Cursor,
+    *,
+    visit_id: int,
+    visit_type: str,
+    booking_id: int | None,
+    shop_id: int,
+    customer_id: int,
+    request_amount_krw: int,
+    event_time: datetime,
+) -> PaymentRef:
+    """차트(type=payment)를 먼저 만들고 같은 ID로 수납 요청을 저장한다. 아직 돈은 오가지 않았다."""
+    cursor.execute(
+        "INSERT INTO charts (visit_id, type) VALUES (%s, 'payment')",
+        (visit_id,),
+    )
+    ref = PaymentRef(
+        payment_id=cursor.lastrowid,
+        visit_id=visit_id,
+        visit_type=visit_type,
+        booking_id=booking_id,
+        shop_id=shop_id,
+        customer_id=customer_id,
+    )
+    cursor.execute(
+        """
+        INSERT INTO payments
+          (id, request_amount_krw, payout_amount_krw, refund_amount_krw,
+           paid_amount_krw, unpaid_amount_krw, needs_repayment, payment_status)
+        VALUES (%s, %s, 0, 0, 0, %s, 0, 'unpaid')
+        """,
+        (ref.payment_id, request_amount_krw, request_amount_krw),
+    )
+    event_id = new_event_id()
+    payload = {
+        **payment_payload_head(
+            ref, event_id=event_id, event_type="payment_requested", event_time=event_time
+        ),
+        "request_amount_krw": request_amount_krw,
+        "payout_amount_krw": 0,
+        "refund_amount_krw": 0,
+        "paid_amount_krw": 0,
+        "unpaid_amount_krw": request_amount_krw,
+        "payment_status": "unpaid",
+        "needs_repayment": False,
+    }
+    insert_outbox_event(
+        cursor,
+        event_id=event_id,
+        event_type="payment_requested",
+        shop_id=shop_id,
+        payload=payload,
+        event_time=event_time,
+        aggregate_type="payment",
+        aggregate_id=ref.payment_id,
+    )
+    return ref
+
+
+def insert_payment_received(
+    cursor: pymysql.cursors.Cursor,
+    ref: PaymentRef,
+    *,
+    method: str,
+    amount_krw: int,
+    payment_group_id: str,
+    event_time: datetime,
+) -> None:
+    """수납 거래 1건(결제수단 1개)을 쌓고 수납 요약을 고친 뒤 payment_received를 넣는다."""
+    if amount_krw <= 0:
+        raise ValueError("amount_krw must be positive")
+    cursor.execute(
+        """
+        SELECT request_amount_krw, payout_amount_krw, refund_amount_krw,
+               paid_amount_krw, needs_repayment
+        FROM payments WHERE id = %s FOR UPDATE
+        """,
+        (ref.payment_id,),
+    )
+    row = cursor.fetchone()
+    if row is None:
+        raise RuntimeError(f"payment_id={ref.payment_id} does not exist")
+    request_amount, payout_amount, refund_amount, paid_amount = map(int, row[:4])
+
+    new_payout_amount = payout_amount + amount_krw
+    new_paid_amount = paid_amount + amount_krw
+    if new_paid_amount > request_amount:
+        raise RuntimeError(
+            f"payment_id={ref.payment_id} cannot collect more than its request: "
+            f"paid={paid_amount}, amount={amount_krw}, request={request_amount}"
+        )
+    # 재수납 대상이었더라도 다 받으면 재수납 표시를 내린다.
+    new_needs_repayment = bool(row[4]) and new_paid_amount < request_amount
+    payment_status, unpaid_amount = payment_state_for(
+        request_amount=request_amount,
+        paid_amount=new_paid_amount,
+        refund_amount=refund_amount,
+        needs_repayment=new_needs_repayment,
+    )
+    cursor.execute(
+        """
+        UPDATE payments
+        SET payout_amount_krw = %s, paid_amount_krw = %s, unpaid_amount_krw = %s,
+            needs_repayment = %s, payment_status = %s, paid_at = %s
+        WHERE id = %s
+        """,
+        (
+            new_payout_amount, new_paid_amount, unpaid_amount, new_needs_repayment,
+            payment_status, mysql_datetime(event_time), ref.payment_id,
+        ),
+    )
+    require_one_updated(cursor, operation="payment_received")
+    cursor.execute(
+        """
+        INSERT INTO payment_transactions
+          (payment_id, transaction_type, method, payment_group_id, amount_krw, occurred_at)
+        VALUES (%s, 'payment', %s, %s, %s, %s)
+        """,
+        (ref.payment_id, method, payment_group_id, amount_krw, mysql_datetime(event_time)),
+    )
+    transaction_id = cursor.lastrowid
+
+    event_id = new_event_id()
+    payload = {
+        **payment_payload_head(
+            ref, event_id=event_id, event_type="payment_received", event_time=event_time
+        ),
+        # 이번 거래: 이벤트 1건 = 거래 1건 = 결제수단 1개.
+        "payment_transaction_id": transaction_id,
+        "payment_group_id": payment_group_id,
+        "transaction_type": "payment",
+        "method": method,
+        "amount_krw": amount_krw,
+        "occurred_at": event_time.isoformat(),
+        # 거래가 반영된 뒤의 수납 요약.
+        "request_amount_krw": request_amount,
+        "payout_amount_krw": new_payout_amount,
+        "refund_amount_krw": refund_amount,
+        "paid_amount_krw": new_paid_amount,
+        "unpaid_amount_krw": unpaid_amount,
+        "payment_status": payment_status,
+        "needs_repayment": new_needs_repayment,
+    }
+    insert_outbox_event(
+        cursor,
+        event_id=event_id,
+        event_type="payment_received",
+        shop_id=ref.shop_id,
+        payload=payload,
+        event_time=event_time,
+        aggregate_type="payment",
+        aggregate_id=ref.payment_id,
+    )
+
+
+def collect_payment(
+    cursor: pymysql.cursors.Cursor,
+    ref: PaymentRef,
+    *,
+    parts: list[tuple[str, int]],
+    event_time: datetime,
+) -> int:
+    """한 번에 낸 돈을 저장한다. 결제수단마다 거래·이벤트 1건씩이고 같은 payment_group_id로 묶는다.
+
+    분할 결제(카드 + 현금)는 parts가 2개다. 넣은 이벤트 수를 돌려준다.
+    """
+    payment_group_id = str(uuid.uuid4())
+    for method, amount_krw in parts:
+        insert_payment_received(
+            cursor, ref, method=method, amount_krw=amount_krw,
+            payment_group_id=payment_group_id, event_time=event_time,
+        )
+    return len(parts)
+
+
+def create_no_reception_payment(
+    cursor: pymysql.cursors.Cursor,
+    *,
+    shop_id: int,
+    customer_id: int,
+    amount_krw: int,
+    method: str,
+    event_time: datetime,
+) -> int:
+    """접수 없이 바로 수납한 경우: 방문·수납 요청·수납을 한 트랜잭션에서 같은 시각으로 만든다.
+
+    넣은 이벤트 수(visit_created, payment_requested, payment_received)를 돌려준다.
+    """
+    visit_id = create_walk_in_visit(
+        cursor, shop_id=shop_id, customer_id=customer_id,
+        checked_in_at=event_time, visit_type="no_reception",
+    )
+    ref = create_payment_request(
+        cursor, visit_id=visit_id, visit_type="no_reception", booking_id=None,
+        shop_id=shop_id, customer_id=customer_id,
+        request_amount_krw=amount_krw, event_time=event_time,
+    )
+    return 2 + collect_payment(cursor, ref, parts=[(method, amount_krw)], event_time=event_time)

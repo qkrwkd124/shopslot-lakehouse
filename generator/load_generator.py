@@ -6,7 +6,8 @@
 
 1단계: 기준 데이터, 가상 시계, 속도 조절, 예약 생애주기(생성·변경·취소·노쇼).
 2단계: 예약 시각 체크인(booked 방문), 예약 없이 오는 워크인 방문.
-수납은 다음 단계에서 추가한다.
+3단계: 방문마다 수납 요청과 수납(단일·분할·덜 낸 뒤 나중에 재수납), 접수 없이 바로 수납.
+환불·수납 취소·불량 이벤트는 다음 단계에서 추가한다.
 """
 from __future__ import annotations
 
@@ -28,6 +29,10 @@ from domain_writes import (
     cancel_booking,
     check_in_booking,
     create_booking,
+    PaymentRef,
+    collect_payment,
+    create_no_reception_payment,
+    create_payment_request,
     create_walk_in_visit,
     mark_no_show,
     reschedule_booking,
@@ -50,6 +55,15 @@ WALK_IN_PER_BOOKING = (1 - CANCEL_RATE - NO_SHOW_RATE) * 0.25
 BOOKING_HOURS = (8, 22)   # 온라인 예약은 08:00~22:00 사이에 생긴다
 SLOT_HOURS = (10, 19)     # 예약 슬롯은 10:00~19:30 사이에 시작한다
 CLINIC_HOURS = (10, 20)   # 워크인은 진료 시간 10:00~20:00 사이에 온다
+
+# 수납 (3단계). 금액은 예약 방문이면 예약 금액, 예약 없는 방문이면 그 매장 서비스 가격 중 하나.
+NO_RECEPTION_SHARE = 0.20       # 예약 없는 방문 중 접수 없이 바로 수납한 비율
+TREATMENT_MINUTES = (20, 60)    # 체크인 → 수납 요청 (진료 시간)
+PAY_DELAY_MINUTES = (1, 10)     # 수납 요청 → 결제
+SPLIT_RATE = 0.10               # 카드 + 현금으로 나눠 낸 비율
+UNDERPAID_RATE = 0.05           # 일부만 내고 1~7일 뒤 나머지를 낸 비율
+METHODS = ["card", "easy_pay", "cash", "bank_transfer"]
+METHOD_WEIGHTS = [70, 15, 10, 5]
 
 
 @dataclass
@@ -155,15 +169,18 @@ class Simulation:
         else:
             # 예약 시각 0~10분 전에 도착해 체크인한다.
             arrives_at = start_at - timedelta(minutes=self.rng.randint(0, 10))
-            self.schedule(arrives_at, lambda: self.check_in(booking_id, shop_id, customer_id))
+            self.schedule(
+                arrives_at, lambda: self.check_in(booking_id, shop_id, customer_id, price)
+            )
         return 1
 
-    def check_in(self, booking_id: int, shop_id: int, customer_id: int) -> int:
+    def check_in(self, booking_id: int, shop_id: int, customer_id: int, price: int) -> int:
         with transaction(self.connection) as cursor:
-            check_in_booking(
+            visit_id = check_in_booking(
                 cursor, booking_id=booking_id, shop_id=shop_id,
                 customer_id=customer_id, event_time=self.clock,
             )
+        self.schedule_payment_request(visit_id, "booked", booking_id, shop_id, customer_id, price)
         return 2  # checked_in + visit_created
 
     def walk_in_arrival(self) -> int:
@@ -172,12 +189,76 @@ class Simulation:
         )
         c = self.catalog
         shop_id = self.rng.choices(c.shop_ids, weights=c.shop_weights)[0]
+        customer_id = self.rng.choice(c.customer_ids)
+        _, price = self.rng.choice(c.services[shop_id])
+
+        if self.rng.random() < NO_RECEPTION_SHARE:
+            with transaction(self.connection) as cursor:
+                return create_no_reception_payment(
+                    cursor, shop_id=shop_id, customer_id=customer_id,
+                    amount_krw=price, method=self.pick_method(), event_time=self.clock,
+                )
+
         with transaction(self.connection) as cursor:
-            create_walk_in_visit(
-                cursor, shop_id=shop_id, customer_id=self.rng.choice(c.customer_ids),
-                checked_in_at=self.clock,
+            visit_id = create_walk_in_visit(
+                cursor, shop_id=shop_id, customer_id=customer_id, checked_in_at=self.clock,
             )
+        self.schedule_payment_request(visit_id, "walk_in", None, shop_id, customer_id, price)
         return 1
+
+    # --- 수납 ----------------------------------------------------------------
+
+    def pick_method(self) -> str:
+        return self.rng.choices(METHODS, weights=METHOD_WEIGHTS)[0]
+
+    def part_of(self, amount: int) -> int:
+        """금액의 30~70%를 1,000원 단위로 자른다(분할·일부 수납용)."""
+        return int(amount * self.rng.uniform(0.3, 0.7)) // 1000 * 1000
+
+    def schedule_payment_request(
+        self, visit_id: int, visit_type: str, booking_id: int | None,
+        shop_id: int, customer_id: int, amount: int,
+    ) -> None:
+        at = self.clock + timedelta(minutes=self.rng.randint(*TREATMENT_MINUTES))
+        self.schedule(
+            at,
+            lambda: self.request_payment(visit_id, visit_type, booking_id, shop_id, customer_id, amount),
+        )
+
+    def request_payment(
+        self, visit_id: int, visit_type: str, booking_id: int | None,
+        shop_id: int, customer_id: int, amount: int,
+    ) -> int:
+        with transaction(self.connection) as cursor:
+            ref = create_payment_request(
+                cursor, visit_id=visit_id, visit_type=visit_type, booking_id=booking_id,
+                shop_id=shop_id, customer_id=customer_id,
+                request_amount_krw=amount, event_time=self.clock,
+            )
+        at = self.clock + timedelta(minutes=self.rng.randint(*PAY_DELAY_MINUTES))
+        self.schedule(at, lambda: self.pay(ref, amount))
+        return 1
+
+    def pay(self, ref: PaymentRef, amount: int) -> int:
+        roll = self.rng.random()
+        if roll < SPLIT_RATE:
+            card = self.part_of(amount)
+            parts = [("card", card), ("cash", amount - card)]
+        elif roll < SPLIT_RATE + UNDERPAID_RATE:
+            first = self.part_of(amount)
+            parts = [(self.pick_method(), first)]
+            later = self.clock + timedelta(days=self.rng.randint(1, 7))
+            self.schedule(later, lambda: self.pay_rest(ref, amount - first))
+        else:
+            parts = [(self.pick_method(), amount)]
+        with transaction(self.connection) as cursor:
+            return collect_payment(cursor, ref, parts=parts, event_time=self.clock)
+
+    def pay_rest(self, ref: PaymentRef, amount: int) -> int:
+        with transaction(self.connection) as cursor:
+            return collect_payment(
+                cursor, ref, parts=[(self.pick_method(), amount)], event_time=self.clock
+            )
 
     def reschedule(self, booking_id: int, shop_id: int, old: datetime, new: datetime) -> int:
         with transaction(self.connection) as cursor:
