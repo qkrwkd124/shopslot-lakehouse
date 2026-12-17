@@ -347,9 +347,58 @@ services:
       - "8000:8000"
     profiles: ["api"]
 
+  # --- 모니터링: Prometheus(수집·저장) + Grafana(대시보드) ---
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+    depends_on:
+      redpanda:
+        condition: service_healthy
+
+  # 커스텀 exporter: MySQL Outbox 건수와 Bronze checkpoint offset을 메트릭으로 내놓는다.
+  pipeline-exporter:
+    build:
+      context: ./monitoring/pipeline_exporter
+    environment:
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-shopslot}
+      MYSQL_USER: ${MYSQL_USER:-shopslot}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-shopslot}
+      BRONZE_CHECKPOINT_DIR: /checkpoints/shopslot-events-v1
+    volumes:
+      - spark-checkpoints:/checkpoints:ro   # Bronze 상태를 건드리지 못하게 읽기 전용
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"      # 로컬 학습용: 로그인 없이 보기
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+
 volumes:
   mysql-data:
   redpanda-data:
   minio-data:
   iceberg-catalog-data:
   spark-checkpoints:
+  prometheus-data:
+  grafana-data:

@@ -1,0 +1,21 @@
+# 15초마다 각 구성요소의 /metrics를 긁어 와 시계열로 저장한다.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  # Redpanda 내장 메트릭: 토픽 최신 offset(redpanda_kafka_max_offset), 생산 건수(records_produced_total)
+  - job_name: redpanda
+    metrics_path: /public_metrics
+    static_configs:
+      - targets: ["redpanda:9644"]
+
+  # 커스텀 exporter: Outbox 건수, Bronze checkpoint offset (CDC 공백·Bronze lag 계산용)
+  - job_name: pipeline-exporter
+    static_configs:
+      - targets: ["pipeline-exporter:9108"]
+
+  # Prometheus 자기 자신 (수집이 잘 되고 있는지)
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
