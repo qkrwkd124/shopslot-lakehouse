@@ -8,6 +8,7 @@
 2단계: 예약 시각 체크인(booked 방문), 예약 없이 오는 워크인 방문.
 3단계: 방문마다 수납 요청과 수납(단일·분할·덜 낸 뒤 나중에 재수납), 접수 없이 바로 수납.
 4단계: 환불(전액·부분), 결제수단 변경(전액 환불 후 재수납), 수납 취소, 불량 이벤트 0.1%.
+5단계: 수납 없이 끝나는 방문 5%, 켤 때 DB에서 진행 중인 일(예약·진료 중 방문·미수)을 복구.
 """
 from __future__ import annotations
 
@@ -38,6 +39,7 @@ from domain_writes import (
     create_walk_in_visit,
     insert_bad_event,
     mark_no_show,
+    mysql_datetime,
     refund_payment,
     reschedule_booking,
     transaction,
@@ -59,6 +61,8 @@ WALK_IN_PER_BOOKING = (1 - CANCEL_RATE - NO_SHOW_RATE) * 0.25
 BOOKING_HOURS = (8, 22)   # 온라인 예약은 08:00~22:00 사이에 생긴다
 SLOT_HOURS = (10, 19)     # 예약 슬롯은 10:00~19:30 사이에 시작한다
 CLINIC_HOURS = (10, 20)   # 워크인은 진료 시간 10:00~20:00 사이에 온다
+
+NO_PAYMENT_VISIT_RATE = 0.05    # 상담만 받는 등 수납 없이 끝나는 방문 (5단계)
 
 # 수납 (3단계). 금액은 예약 방문이면 예약 금액, 예약 없는 방문이면 그 매장 서비스 가격 중 하나.
 NO_RECEPTION_SHARE = 0.20       # 예약 없는 방문 중 접수 없이 바로 수납한 비율
@@ -173,18 +177,25 @@ class Simulation:
             start_at = new_start_at
             created_at = at  # 이후 일정은 예약 변경 시각 뒤에 와야 한다
 
+        self.plan_booking_outcome(booking_id, shop_id, customer_id, price, created_at, start_at)
+        return 1
+
+    def plan_booking_outcome(
+        self, booking_id: int, shop_id: int, customer_id: int, price: int,
+        after: datetime, start_at: datetime,
+    ) -> None:
+        """예약의 결말(취소·노쇼·체크인)을 정해 대기열에 넣는다. after 이후에만 일어난다."""
         roll = self.rng.random()
-        if roll < CANCEL_RATE:
-            self.schedule(self.between(created_at, start_at), lambda: self.cancel(booking_id, shop_id))
+        if roll < CANCEL_RATE and start_at > after:
+            self.schedule(self.between(after, start_at), lambda: self.cancel(booking_id, shop_id))
         elif roll < CANCEL_RATE + NO_SHOW_RATE:
             self.schedule(start_at + timedelta(minutes=30), lambda: self.no_show(booking_id, shop_id))
         else:
-            # 예약 시각 0~10분 전에 도착해 체크인한다.
+            # 예약 시각 0~10분 전에 도착해 체크인한다. 이미 지난 시각이면 바로 처리된다.
             arrives_at = start_at - timedelta(minutes=self.rng.randint(0, 10))
             self.schedule(
                 arrives_at, lambda: self.check_in(booking_id, shop_id, customer_id, price)
             )
-        return 1
 
     def check_in(self, booking_id: int, shop_id: int, customer_id: int, price: int) -> int:
         with transaction(self.connection) as cursor:
@@ -231,6 +242,8 @@ class Simulation:
         self, visit_id: int, visit_type: str, booking_id: int | None,
         shop_id: int, customer_id: int, amount: int,
     ) -> None:
+        if self.rng.random() < NO_PAYMENT_VISIT_RATE:
+            return  # 수납 없이 끝나는 방문
         at = self.clock + timedelta(minutes=self.rng.randint(*TREATMENT_MINUTES))
         self.schedule(
             at,
@@ -247,12 +260,16 @@ class Simulation:
                 shop_id=shop_id, customer_id=customer_id,
                 request_amount_krw=amount, event_time=self.clock,
             )
+        self.plan_after_request(ref, amount)
+        return 1
+
+    def plan_after_request(self, ref: PaymentRef, amount: int) -> None:
+        """수납 요청 뒤 1~10분 안에 결제하거나 요청을 취소한다."""
         at = self.clock + timedelta(minutes=self.rng.randint(*PAY_DELAY_MINUTES))
         if self.rng.random() < PAYMENT_CANCEL_RATE:
             self.schedule(at, lambda: self.cancel_request(ref))
         else:
             self.schedule(at, lambda: self.pay(ref, amount))
-        return 1
 
     def cancel_request(self, ref: PaymentRef) -> int:
         with transaction(self.connection) as cursor:
@@ -324,6 +341,106 @@ class Simulation:
         with transaction(self.connection) as cursor:
             return collect_payment(cursor, ref, parts=[(method, amount)], event_time=self.clock)
 
+    # --- 재시작 복구 -----------------------------------------------------------
+
+    def restore_pending(self) -> None:
+        """켤 때 DB에서 진행 중인 일을 찾아 대기열에 다시 넣는다. 메모리 대기열은 재시작하면 사라진다.
+
+        Outbox 이벤트가 아니라 아직 안 끝난 업무 행만, 기존 인덱스를 타는 시간 범위 안에서 본다.
+        그래서 데이터가 쌓여도 읽는 양은 "진행 중인 일" 크기에 머문다.
+        환불·결제수단 변경처럼 확률로 정하던 뒷일은 복구하지 않는다(빠져도 비율만 조금 준다).
+        """
+        shops = self.catalog.shop_ids
+        placeholders = ", ".join(["%s"] * len(shops))
+        now = mysql_datetime(self.clock)
+        with self.connection.cursor() as cursor:
+            # 예약: 아직 결말이 없는 것. 결말은 예약 시각 +30분 안에 나므로 하루 전부터 보면 된다.
+            cursor.execute(
+                f"""
+                SELECT id, shop_id, customer_id, start_at, booked_price_krw
+                FROM bookings
+                WHERE shop_id IN ({placeholders}) AND start_at >= %s
+                  AND status IN ('scheduled', 'rescheduled')
+                """,
+                (*shops, now - timedelta(days=1)),
+            )
+            bookings = cursor.fetchall()
+            # 진료 중 방문: 수납 요청이 아직 없고 체크인한 지 진료 최대 시간이 안 지난 것.
+            # 그보다 오래됐는데 요청이 없으면 수납 없이 끝난 방문으로 본다.
+            cursor.execute(
+                f"""
+                SELECT v.id, v.visit_type, v.booking_id, v.shop_id, v.customer_id,
+                       v.checked_in_at, b.booked_price_krw
+                FROM visits v
+                LEFT JOIN charts c ON c.visit_id = v.id
+                LEFT JOIN bookings b ON b.id = v.booking_id
+                WHERE v.shop_id IN ({placeholders}) AND v.checked_in_at >= %s
+                  AND v.visit_type IN ('booked', 'walk_in') AND c.id IS NULL
+                """,
+                (*shops, now - timedelta(minutes=TREATMENT_MINUTES[1])),
+            )
+            visits = cursor.fetchall()
+            # 미수: 나머지 수납은 최대 7일 뒤라 최근 8일 방문만 보면 된다.
+            cursor.execute(
+                f"""
+                SELECT p.id, v.id, v.visit_type, v.booking_id, v.shop_id, v.customer_id,
+                       p.request_amount_krw, p.payout_amount_krw, p.unpaid_amount_krw,
+                       p.needs_repayment
+                FROM visits v
+                JOIN charts c ON c.visit_id = v.id
+                JOIN payments p ON p.id = c.id
+                WHERE v.shop_id IN ({placeholders}) AND v.checked_in_at >= %s
+                  AND p.payment_status = 'unpaid'
+                """,
+                (*shops, now - timedelta(days=8)),
+            )
+            payments = cursor.fetchall()
+            partial_ids = [row[0] for row in payments if row[7] > 0 and not row[9]]
+            earlier: dict[int, list[tuple[str, int]]] = {}
+            if partial_ids:
+                cursor.execute(
+                    f"""
+                    SELECT payment_id, method, amount_krw FROM payment_transactions
+                    WHERE payment_id IN ({", ".join(["%s"] * len(partial_ids))})
+                      AND transaction_type = 'payment'
+                    """,
+                    partial_ids,
+                )
+                for payment_id, method, amount in cursor.fetchall():
+                    earlier.setdefault(payment_id, []).append((method, int(amount)))
+        self.connection.commit()  # 읽기 트랜잭션(스냅샷)을 닫는다
+
+        for booking_id, shop_id, customer_id, start_at, price in bookings:
+            self.plan_booking_outcome(
+                booking_id, shop_id, customer_id, int(price), self.clock, start_at.replace(tzinfo=KST)
+            )
+        for visit_id, visit_type, booking_id, shop_id, customer_id, checked_in_at, price in visits:
+            if price is None:
+                _, price = self.rng.choice(self.catalog.services[shop_id])
+            at = checked_in_at.replace(tzinfo=KST) + timedelta(minutes=self.rng.randint(*TREATMENT_MINUTES))
+            self.schedule(
+                max(at, self.clock),
+                lambda v=visit_id, t=visit_type, b=booking_id, s=shop_id, c=customer_id, a=int(price):
+                    self.request_payment(v, t, b, s, c, a),
+            )
+        for (payment_id, visit_id, visit_type, booking_id, shop_id, customer_id,
+             request, payout, unpaid, needs_repayment) in payments:
+            ref = PaymentRef(payment_id, visit_id, visit_type, booking_id, shop_id, customer_id)
+            if payout == 0:
+                self.plan_after_request(ref, int(request))
+            elif needs_repayment:
+                at = self.clock + timedelta(minutes=self.rng.randint(1, 5))
+                self.schedule(at, lambda r=ref, u=int(unpaid): self.recollect(r, self.pick_method(), u))
+            else:
+                at = self.clock + timedelta(days=self.rng.randint(0, 3), minutes=self.rng.randint(1, 60))
+                self.schedule(
+                    at, lambda r=ref, u=int(unpaid), e=earlier.get(payment_id, []): self.pay_rest(r, u, e)
+                )
+        print(
+            f"restored bookings={len(bookings)} visits={len(visits)} unpaid_payments={len(payments)}",
+            flush=True,
+        )
+
     # --- 불량 이벤트 -----------------------------------------------------------
 
     def inject_bad_event(self) -> int:
@@ -355,6 +472,7 @@ class Simulation:
     # --- 메인 루프 ------------------------------------------------------------
 
     def run(self) -> None:
+        self.restore_pending()
         self.schedule(self.next_arrival_after(self.clock), self.booking_arrival)
         self.schedule(
             self.next_arrival_after(self.clock, self.walk_in_rate, CLINIC_HOURS), self.walk_in_arrival
